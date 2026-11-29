@@ -1,9 +1,7 @@
 package at.cwiesner.android.visualtimer.ext.service
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -296,31 +294,23 @@ class AlertOverlayService : Service() {
     // ---------------- 通知 ----------------
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (mgr.getNotificationChannel(CHANNEL_ID) != null) return
-        mgr.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "到点闪烁", NotificationManager.IMPORTANCE_HIGH),
+        // 注意：这个渠道原来没有关角标，保持默认 true
+        ForegroundServiceSupport.ensureChannel(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "到点闪烁",
+            importance = NotificationManager.IMPORTANCE_HIGH,
         )
     }
 
-    private fun buildNotification(text: String): Notification {
-        val open = packageManager.getLaunchIntentForPackage(packageName)
-        val pi = open?.let {
-            PendingIntent.getActivity(
-                this, 0, it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("计时结束")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .apply { pi?.let { setContentIntent(it) } }
-            .build()
-    }
+    private fun buildNotification(text: String): Notification =
+        ForegroundServiceSupport.foregroundNotification(
+            context = this,
+            channelId = CHANNEL_ID,
+            title = "计时结束",
+            text = text,
+            priority = NotificationCompat.PRIORITY_HIGH,
+        )
 
     companion object {
         private const val CHANNEL_ID = "alert_flash"
