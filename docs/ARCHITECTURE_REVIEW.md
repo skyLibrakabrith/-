@@ -36,22 +36,22 @@
 |---|---|---|---|
 | 2.1 | 提前提醒全链路是死的 | ✅ 已修 | `attachLeadMinutes` / `leadAlerts` / `markFired` / `leadRowIdOf` 全接通（`ExtApplication:444,944,952`） |
 | 2.2 | `AlertProfile` 只用 1/4 字段 | ✅ 已修 | 7 个字段全部有外部引用（`vibrationRepeatIndex`/`screenFlash`/`torchFlash`/`soundEnabled` 均被读） |
-| 2.3 | 通知点了不停提醒 | 未复核 | — |
-| 2.4 | 改名会清掉运行时 | 未复核 | — |
+| 2.3 | 通知点了不停提醒 | ✅ 已修 | 文案原写「点击停止提醒」但实际只打开 App → 改为「点击回到应用处理」（`b1dc5c8`）。真正的"点通知即停"需加 `ACTION_DISMISS` 广播，属独立功能 |
+| 2.4 | 改名会清掉运行时 | ✅ 已修 | 改名只调 `updateLabel`；时长变更走 `replaceTotal` 并保留 `running`（`PanelsScreen:1528-1558`，代码里有完整注释） |
 | 2.5 | 「已过期」3 个判据给出相反结论 | ✅ 已修 | 判据收敛到 `PanelRunner.expired` / `isOverdue`，其余全走 `isOverdue` |
 | 2.6 | 列表删除文案说"已删除"但只解除关联 | ⚠️ 仍存在 | `PanelsScreen:815` 有注释承认，文案未改 |
 | 2.7 | 「组」功能入口不可达 | 未复核 | `GroupEditorDialog` 在 `PanelsScreen:1067` |
 | 2.8 | 时长上限三套口径 | 未复核 | — |
 | 2.9 | 阈值色阶漂移 | 未复核 | — |
 | 2.10 | 时长/时刻格式化 6 个实现 | ✅ 已修 | 收敛为 `DeadlineCalculator.formatRemaining` 一个 |
-| 2.11 | 阈值模式下暂停仍变色 | 未复核 | — |
+| 2.11 | 阈值模式下暂停仍变色 | ✅ 已修 | 删掉 `colorForRemaining` 里的 `if (!running) return Primary`；`colorForRemaining` 现在**不接收 `running`**（`9a24945`）。顺带发现并修了「只有最大阈值生效」的取档 bug |
 | 2.12 | 序列暂停引擎有实现、UI 没入口 | ✅ 已修 | 全屏页有「暂停/继续」；且暂停现在会归档（`SequenceSessionArchiver`） |
 | 2.13 | 三个设置项存得有、读得没有 | ✅ 已修 | 23 个设置项里仅 `ready`（内部标志）无外部引用 |
 | 2.14 | 改提醒配置后运行中的计时器仍用旧配置 | 未复核 | — |
 | 2.15 | 两条创建路径字段规则不同 | 未复核 | — |
 | 2.16 | `locked` 回填在写回路径被抹掉 | ⚠️ 部分 | `PanelsScreen:1548` 有 `keepDeadline && editingTimer.locked` 保护，仍需实测 |
-| 2.17 | `timeoutAutoAdvance` 是死字段 | 未复核 | — |
-| 2.18 | 删除父删子留、孤儿行 | 未复核 | — |
+| 2.17 | `timeoutAutoAdvance` 是死字段 | 🔕 保留 | 确认无任何代码读它驱动行为。产品决定是「超时后必须用户点击」，所以**不该实现**；字段留着只为备份 schema 兼容，KDoc 已写明（`9a24945`） |
+| 2.18 | 删除父删子留、孤儿行 | 🔕 已缓解 | 刻意**不用** FK 级联（避免误伤历史/快照），改为启动时 `deleteOrphanSteps()`（`ExtApplication:407`）+ 快照/暂停区间 `deleteOrphans()` 清理。设计选择，不是遗漏 |
 | 2.19 | Room 迁移链 / 降级清库风险 | ⚠️ 仍存在 | `fallbackToDestructiveMigrationOnDowngrade` 保留（见 AGENTS.md 已知问题 #1） |
 | 2.20 | 跨层循环依赖 `panels/` ↔ `ui/` | ⚠️ 仍存在 | `panels/PanelState.kt` 在 `panels/` 包但被 `ui/panels` 使用 |
 | 2.21 | 运行时在进程重启后全部丢失 | 🔕 部分接受 | 快照恢复会还原剩余时间但一律 `running=false`（**刻意设计**，见 `ExtApplication:786`） |
@@ -78,6 +78,11 @@
 | `689968a` | `domain/OverlayPolicy.kt`：悬浮窗只显示运行中的计时器（修僵尸圆盘）；修结构复用误判 |
 | `ed00fb1` | `ForegroundServiceSupport`：四个服务的通知样板四份 → 一份 |
 | `bc62b0c` | service/alarm 静默异常收口（分三类处理，不是一刀切） |
+| `3366dbe` | 本文档首次逐条复审（§0） |
+| `0fd914b` | `ENGINEERING_PITFALLS.md` 补 6 条本轮踩坑 |
+| `fe57e1d` | 序列保存的 DB 级联 + 引擎同步移出 Composable（`PanelsActions.kt`） |
+| `9a24945` | 阈值模式暂停跳色 + **只有最大阈值生效**（复核 §2.11 时新发现） |
+| `b1dc5c8` | 到点通知文案与实际行为对齐（§2.3） |
 
 ---
 
