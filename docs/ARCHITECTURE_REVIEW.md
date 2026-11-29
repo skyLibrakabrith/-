@@ -135,7 +135,8 @@
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| `PanelsScreen.kt` | 1461 | 组合根：状态、`Scaffold` 外壳、各 overlay 的调用点 |
+| `PanelsScreen.kt` | 969 | 组合根：状态、各 overlay 的调用点 |
+| `PanelsScaffold.kt` | 665 | `Scaffold` 外壳（515 行主体逐字未改）+ `PanelsScaffoldUi` |
 | `PanelsActions.kt` | 506 | 纯 `suspend fun`：落库/运行时同步（无 Compose 依赖，可单测）|
 | `PanelsGroupDialogs.kt` | 149 | 组编辑、面板管理、重命名、新建面板 |
 | `PanelsSequenceDialogs.kt` | 195 | 序列编辑/删除、AI 编译两步、拆解、合并为序列 |
@@ -160,16 +161,30 @@
 
 所以能干净搬走。**12 个对话框全部搬完了。**
 
-#### 现在的状态
+#### `Scaffold` 外壳最终怎么拆的（2026-11-29）
 
-`PanelsScreen` 剩余 1461 行里，**只有两块还留在原处**：
+外壳 515 行引用了 44 个局部变量：**26 个只读快照**（全部来自 `PanelState`）
++ **18 个可变 UI 状态**。没有做「44 个构造参数」，而是：
 
-1. **状态区（约 390 行）** —— 全部 `remember` / Flow 收集 / 回调定义
-2. **`Scaffold` 外壳（519 行，~48 个依赖）** —— 唯一的硬骨头
+1. `PanelsScreen` 里那 18 个 `var x by remember { mutableStateOf(..) }` 改成
+   `val xState = remember { … }` + `var x by xState` —— 只是把 `MutableState` 暴露出来，
+   读写语义完全不变；
+2. `PanelsScaffoldUi` 持有 `state: PanelState` + 这 18 个 `MutableState` +
+   `modifier` / `toast` / 2 个 `suspend` 局部函数（`deleteTimerRows`、`archiveAndEndTimer`）；
+3. `PanelsScaffold` 内部先逐字重建 26 个只读别名（`val panels = state.panels` 等），
+   再 `var x by ui.x` 重新委托 18 个可变状态，然后**原样粘贴 515 行主体**。
 
-第 2 块的出路是做 `PanelsUiState` 状态容器（把 48 个值打包成参数对象）。
-本轮没做，因为它是一次真实的状态迁移，需要逐屏真机验证；
-在剩余轮次里优先做完了 12 个对话框的搬迁（风险低、收益确定）。
+好处：**没有改一行渲染逻辑**，编译通过即等价；搬迁风险被压到最低。
+代价：主体里两处 `dependencies` 回调的命名参数（函数类型不支持命名实参）
+改成了位置实参，以及 `removeRefPanelId =` 这种写法要跟着改。
+
+#### 剩下什么
+
+`PanelsScreen` 969 行里是**状态区**（`remember` / Flow 收集 / 回调定义）+
+各 overlay 的调用点。它已经是一个「组合根」该有的样子：只接线，不渲染细节。
+
+若还要进一步，唯一的下一步是把状态区搬进 `PanelsUiState` 类（真正意义上的
+状态容器），但那属于**新的设计**而不是拆分，且需要逐屏验证。
 
 #### 教训
 

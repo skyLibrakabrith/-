@@ -114,7 +114,7 @@ app/src/main/java/at/cwiesner/android/visualtimer/ext/
                               `panels/` 反向依赖 `ui/`，是 §2.20 的循环依赖）
 ```
 
-规模：**129 个 Kotlin 文件 / 29,818 行**（101 个 main / 25,100 行 + 28 个 test / 4,718 行）。
+规模：**131 个 Kotlin 文件 / 30,080 行**（102 个 main / 25,297 行 + 29 个 test / 4,783 行）。
 
 ### PanelRunner —— 倒计时为什么不会丢
 
@@ -295,7 +295,7 @@ adb shell dumpsys notification --noredact | grep visualtimer  # 通知
 | 1 | `fallbackToDestructiveMigrationOnDowngrade()` 会在**降级安装**时静默删库，且不抛异常 —— 上层那段提示接不住它 | `AppDatabase.kt:329` |
 | 2 | 拖拽排序**不支持边缘自动滚动**（格子超出屏幕后拖不到远处） | `DraggableGrid` |
 | 3 | 单击要等双击窗口（约 300ms）才响应；本版 Compose 的 `combinedClickable` **没有** `doubleClickTimeoutMillis` / `hasDoubleClick` 参数 | 手势 |
-| 4 | `PanelsScreen` 已从 **1741 行单函数**拆到 **5 个文件**（`PanelsScreen` 1461 / `PanelsActions` 506 / `PanelsGroupDialogs` 149 / `PanelsSequenceDialogs` 195 / `PanelsTimerDialogs` 99）。**仍然不能"按注释机械拆分"**：`Scaffold` 外壳 519 行引用约 **48** 个局部变量，要再拆必须做 `PanelsUiState` 状态容器。拆分方法见 `docs/ARCHITECTURE_REVIEW.md` §0.5 —— **按单个块量依赖**（每个对话框只依赖 1–10 个），不要拿整块的行数下结论。|
+| 4 | `PanelsScreen` 已从 **1741 行单函数**拆到 **6 个文件**：`PanelsScreen` 969（组合根：状态 + 各 overlay 调用点）/ `PanelsScaffold` 665（`Scaffold` 外壳，515 行主体逐字未改）/ `PanelsActions` 506 / `PanelsSequenceDialogs` 195 / `PanelsGroupDialogs` 149 / `PanelsTimerDialogs` 99。外壳用 `PanelsScaffoldUi`（`state` + 18 个 `MutableState` + `modifier`/`toast`/2 个 suspend 局部函数）承接，**不依赖 48 个散装参数**。方法见 `docs/ARCHITECTURE_REVIEW.md` §0.5 —— **按单个块量依赖**，不要拿整块的行数下结论。|
 
 > 曾列在这里的「`tools/unused2.js` 的 `> 1` 漏报」**已经修好了**：
 > 实际检查逻辑是 `if (!unused.length) continue`（不管几个都报），

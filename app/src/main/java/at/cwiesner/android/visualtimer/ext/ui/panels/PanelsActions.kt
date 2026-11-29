@@ -503,3 +503,21 @@ internal suspend fun createDdlWithLeads(
         else "DDL 已创建并开始计时，${leads.size} 个提前提醒",
     )
 }
+
+/**
+ * 删除面板时，哪些序列需要「解除归属」？
+ *
+ * ## 为什么单独抽出来
+ *
+ * 原实现用的是调用方作用域里的 `panelSequences` —— 那是**当前选中面板**的序列。
+ * 结果：删掉任何一个面板，都会把当前面板的序列一并摘钩（`panelId = null`），
+ * 表现为「删掉别的面板，这个面板的序列全消失」；序列行还在库里，但界面上
+ * 再也找不到入口。
+ *
+ * 判据其实只有一句 `filter { it.panelId == 目标面板 }`，抽成纯函数后可以单测，
+ * 不必依赖 Compose / 数据库。
+ */
+internal fun sequencesToUnhook(
+    allSequences: List<StepSequence>,
+    deletedPanelId: Long,
+): List<StepSequence> = allSequences.filter { it.panelId == deletedPanelId }
