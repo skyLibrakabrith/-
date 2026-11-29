@@ -1,5 +1,10 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
+import at.cwiesner.android.visualtimer.ext.domain.shouldConfirmDelete
+import at.cwiesner.android.visualtimer.ext.domain.ConfirmTarget
+import at.cwiesner.android.visualtimer.ext.domain.ALL_CONFIRM_TARGETS
+import androidx.compose.runtime.collectAsState
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -87,6 +92,24 @@ fun PanelsScreen(
     // 删掉任何一行都不会改变行为，改成 `state.x` 也一样。
     val state = rememberPanelState()
     val app = state.app
+
+    // ---- 删除前二次确认（设置里总开关 + 每类单独开关）----
+    //
+    // 闸门放在组合根：外壳与各 overlay 只调 `guardedDelete(...)`，
+    // 不各自去读设置、各自拼确认框（那种写法迟早漏一处）。
+    val confirmBeforeDelete by app.settings.confirmBeforeDelete.collectAsState(initial = true)
+    val confirmTargets by app.settings.confirmTargets.collectAsState(initial = ALL_CONFIRM_TARGETS)
+
+    /** 待确认的一次删除。关闭确认框 = 放弃。 */
+    var pendingConfirm by remember { mutableStateOf<PendingConfirm?>(null) }
+
+    fun guardedDelete(target: ConfirmTarget, title: String, text: String, action: () -> Unit) {
+        if (shouldConfirmDelete(confirmBeforeDelete, target, confirmTargets)) {
+            pendingConfirm = PendingConfirm(title, text, action)
+        } else {
+            action()
+        }
+    }
     val db = state.db
     val scope = state.scope
     val runner = state.runner
@@ -122,8 +145,6 @@ fun PanelsScreen(
     // 卡片里也不该再叠点击层（会给 DraggableGrid 的手势留破口）。
     // 所以入口放在「双击进入的全屏序列页」和「面板编辑器」这两处 ——
     // 它们本来就是用户查看/管理这条序列的界面，不是网格内部。
-    val sequenceDeleteTargetState = remember { mutableStateOf<StepSequence?>(null) }
-    var sequenceDeleteTarget by sequenceDeleteTargetState
     val editingTimerIdState = remember { mutableStateOf<Long?>(null) }
     var editingTimerId by editingTimerIdState
     val alertPickerTimerIdState = remember { mutableStateOf<Long?>(null) }
@@ -281,7 +302,6 @@ fun PanelsScreen(
                 // 正在用它的界面全部退出，否则保存会用旧 id 把它重新插回来
                 if (focusSequenceId == seq.id) focusSequenceId = null
                 if (editingSequenceId == seq.id) editingSequenceId = null
-                sequenceDeleteTarget = null
                 toast("已删除序列「" + seq.name + "」")
                 Log.i("PanelsScreen", "序列已删除（含级联步骤）：id=" + seq.id)
             } catch (ce: CancellationException) {
@@ -485,6 +505,19 @@ fun PanelsScreen(
         return
     }
 
+    // 删除前的统一确认框（设置里可关，见 guardedDelete）
+    pendingConfirm?.let { pc ->
+        ConfirmDeleteDialog(
+            title = pc.title,
+            text = pc.text,
+            onDismiss = { pendingConfirm = null },
+            onConfirm = {
+                pendingConfirm = null
+                pc.action()
+            },
+        )
+    }
+
     PanelsScaffold(
         PanelsScaffoldUi(
             state = state,
@@ -492,12 +525,25 @@ fun PanelsScreen(
             toast = { msg -> toast(msg) },
             deleteTimerRows = { tid, panelRef -> deleteTimerRows(tid, panelRef) },
             archiveAndEndTimer = { t -> archiveAndEndTimer(t) },
+            confirmDelete = { target, title, text, action ->
+                guardedDelete(target, title, text, action)
+            },
+            requestDeleteSequence = { seq ->
+                guardedDelete(
+                    ConfirmTarget.Sequence,
+                    "删除序列",
+                    "「" + seq.name + "」及其全部阶段会被永久删除，无法撤销。",
+                ) {
+                    // 走原有确认框那条路径：闸门已问过一次时直接删；
+                    // 未开启确认时这里就是唯一入口。
+                    scope.launch { deleteSequenceCascade(seq) }
+                }
+            },
             showNewPanel = showNewPanelState,
             showPanelEditor = showPanelEditorState,
             editingGroupId = editingGroupIdState,
             editingSequenceId = editingSequenceIdState,
             focusSequenceId = focusSequenceIdState,
-            sequenceDeleteTarget = sequenceDeleteTargetState,
             editingTimerId = editingTimerIdState,
             alertPickerTimerId = alertPickerTimerIdState,
             pendingDeadline = pendingDeadlineState,
@@ -535,11 +581,17 @@ fun PanelsScreen(
             }
         },
         onDelete = { group ->
-            editingGroupId = null
-            scope.launch {
-                db.groupDao().clearMembers(group.id)
-                db.groupDao().deleteGroup(group.id)
-                toast("已删除组「" + group.name + "」")
+            guardedDelete(
+                ConfirmTarget.Group,
+                "删除组",
+                "组「" + group.name + "」会被删除（组里的计时器本身保留）。",
+            ) {
+                editingGroupId = null
+                scope.launch {
+                    db.groupDao().clearMembers(group.id)
+                    db.groupDao().deleteGroup(group.id)
+                    toast("已删除组「" + group.name + "」")
+                }
             }
         },
     )
@@ -577,12 +629,18 @@ fun PanelsScreen(
             }
         },
         onDelete = { target ->
+            guardedDelete(
+                ConfirmTarget.Panel,
+                "删除面板",
+                "「" + target.name + "」及其计时器关联会被删除（计时器本身保留），无法撤销。",
+            ) {
             scope.launch {
                 // 必须级联：只删 panels 行会残留 timer_groups / group_members /
                 // panel_timers，让属于这些组的计时器从网格里凭空消失（见函数注释）
                 deletePanelCascade(target.id)
                 state.setSelectedPanel(0)
                 toast("面板「" + target.name + "」已删除")
+            }
             }
         },
     )
@@ -814,7 +872,11 @@ fun PanelsScreen(
                 // 先关掉面板编辑器再弹确认：两个 AlertDialog 同时在场时，
                 // 底层的那个会挡住确认框的触摸区域
                 showPanelEditor = false
-                sequenceDeleteTarget = sq
+                guardedDelete(
+                    ConfirmTarget.Sequence,
+                    "删除序列",
+                    "「" + sq.name + "」及其全部阶段会被永久删除，无法撤销。",
+                ) { scope.launch { deleteSequenceCascade(sq) } }
             },
         )
     }
@@ -823,12 +885,6 @@ fun PanelsScreen(
     // 这里不再有"创建完才问"的那一块。
 
     // ---- 序列删除确认（全屏序列视图的删除图标 / 面板编辑器里的删除触发）----
-    val seqToDelete = sequenceDeleteTarget
-    SequenceDeleteConfirm(
-        sequence = seqToDelete,
-        onDismiss = { sequenceDeleteTarget = null },
-        onConfirm = { seq -> deleteSequenceCascade(seq) },
-    )
 
     // ---- 提醒类型（列表右侧按钮触发）----
     val alertPickerTimer = alertPickerTimerId?.let { id ->
@@ -971,4 +1027,16 @@ internal data class PendingDeadline(
     val deadlineEpochMillis: Long,
     /** 「加计时器 → 截止时刻」路径里第一步已选的提醒方式；菜单入口没有，为 null。 */
     val alertProfileId: Long? = null,
+)
+
+/**
+ * 一次「等待用户确认」的删除。
+ *
+ * 只存在组合层（`remember`，不进 `rememberSaveable`）：确认框本身是瞬时 UI，
+ * 进程重建后不该把上次没点完的删除重放一遍。
+ */
+internal data class PendingConfirm(
+    val title: String,
+    val text: String,
+    val action: () -> Unit,
 )

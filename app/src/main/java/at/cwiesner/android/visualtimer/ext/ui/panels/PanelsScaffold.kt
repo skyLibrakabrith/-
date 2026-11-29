@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.domain.ConfirmTarget
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -67,12 +68,21 @@ internal class PanelsScaffoldUi(
     val deleteTimerRows: suspend (Long, Long?) -> Unit,
     /** 归档并结束这一轮（先归档再重建运行时，否则进度会丢）。 */
     val archiveAndEndTimer: suspend (TimerItem) -> Unit,
+
+    /**
+     * 删除前的统一闸门：由 `PanelsScreen` 按设置决定「直接删」还是「先弹确认」。
+     *
+     * 外壳只负责调用，不关心开关怎么配 —— 设置读取与确认框都留在组合根。
+     */
+    val confirmDelete: (ConfirmTarget, String, String, () -> Unit) -> Unit,
+
+    /** 请求删除一条序列（内部会按设置决定先确认还是直接删）。 */
+    val requestDeleteSequence: (StepSequence) -> Unit,
     val showNewPanel: MutableState<Boolean>,
     val showPanelEditor: MutableState<Boolean>,
     val editingGroupId: MutableState<Long?>,
     val editingSequenceId: MutableState<Long?>,
     val focusSequenceId: MutableState<Long?>,
-    val sequenceDeleteTarget: MutableState<StepSequence?>,
     val editingTimerId: MutableState<Long?>,
     val alertPickerTimerId: MutableState<Long?>,
     val pendingDeadline: MutableState<PendingDeadline?>,
@@ -95,6 +105,8 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
     val toast = ui.toast
     val deleteTimerRows = ui.deleteTimerRows
     val archiveAndEndTimer = ui.archiveAndEndTimer
+    val confirmDelete = ui.confirmDelete
+    val requestDeleteSequence = ui.requestDeleteSequence
 
     // ---- 只读快照：与 PanelsScreen 里同名同源，主体代码无需改动 ----
     val app = state.app
@@ -130,7 +142,6 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
     var editingGroupId by ui.editingGroupId
     var editingSequenceId by ui.editingSequenceId
     var focusSequenceId by ui.focusSequenceId
-    var sequenceDeleteTarget by ui.sequenceDeleteTarget
     var editingTimerId by ui.editingTimerId
     var alertPickerTimerId by ui.alertPickerTimerId
     var pendingDeadline by ui.pendingDeadline
@@ -288,7 +299,7 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
                     },
                     onClose = { focusSequenceId = null },
                     // 网格里序列卡片没有删除入口（长按被拖拽占用），删除收在全屏视图里
-                    onDelete = { sequenceDeleteTarget = focusedSeq },
+                    onDelete = { requestDeleteSequence(focusedSeq) },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -420,6 +431,11 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
                         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
                     },
                     onBatchDelete = {
+                        confirmDelete(
+                            ConfirmTarget.TimerBatch,
+                            "删除 " + selectedIds.size + " 个计时器",
+                            "这些计时器会被删除（含面板关联与归档引用），无法撤销。",
+                        ) {
                         scope.launch {
                             val n = selectedIds.size
                             selectedIds.forEach { id ->
@@ -434,6 +450,7 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
                             }
                             selectedIds = emptySet()
                             toast("已删除 $n 个计时器")
+                        }
                         }
                     },
                     // DDL 没有编辑入口（不是「被拦住」，而是这类计时器本来就没有可编辑项）
@@ -638,11 +655,15 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
                                             }
                                         },
                                         onDelete = {
-                                            scope.launch {
-                                                deleteTimerRows(
-                                                    t.id,
-                                                    currentPanel?.id,
-                                                )
+                                            confirmDelete(
+                                                ConfirmTarget.TimerCard,
+                                                "删除计时器",
+                                                "「" + (t.label ?: "未命名") +
+                                                    "」会被删除，无法撤销。",
+                                            ) {
+                                                scope.launch {
+                                                    deleteTimerRows(t.id, currentPanel?.id)
+                                                }
                                             }
                                         },
                                     )

@@ -1,5 +1,7 @@
 package at.cwiesner.android.visualtimer.ext.ui.settings
 
+import at.cwiesner.android.visualtimer.ext.domain.ConfirmTarget
+import at.cwiesner.android.visualtimer.ext.domain.ALL_CONFIRM_TARGETS
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -100,6 +102,9 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val notificationEnabled by settings.notificationEnabled.collectAsState(initial = true)
     val keepScreenOn by settings.keepScreenOn.collectAsState(initial = false)
     val gridColumns by settings.gridColumns.collectAsState(initial = 2)
+    val confirmBeforeDelete by settings.confirmBeforeDelete.collectAsState(initial = true)
+    val confirmTargets by settings.confirmTargets
+        .collectAsState(initial = ALL_CONFIRM_TARGETS)
     // 悬浮窗权限状态（用户可能在系统里改过，每次重组重新查）
     var canOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
@@ -408,6 +413,28 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                     }
                 },
             )
+        }
+
+        SettingsCard(title = "删除确认") {
+            Text(
+                "总开关管「要不要问」，下面的单项管「哪一类要问」——两个都开才会弹确认框。",
+                fontSize = 12.sp,
+                color = ExtColors.TextDim,
+            )
+            ToggleRow(
+                label = "删除前二次确认（总开关）",
+                checked = confirmBeforeDelete,
+                onChange = { scope.launch { settings.setConfirmBeforeDelete(it) } },
+            )
+            ConfirmTarget.entries.forEach { target ->
+                ToggleRow(
+                    label = "  · " + target.displayName,
+                    checked = target in confirmTargets,
+                    onChange = { on ->
+                        scope.launch { settings.setConfirmTarget(target, on) }
+                    },
+                )
+            }
         }
 
         // ---------- 悬浮窗 ----------

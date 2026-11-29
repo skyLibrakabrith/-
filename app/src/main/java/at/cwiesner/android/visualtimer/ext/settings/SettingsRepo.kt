@@ -1,5 +1,8 @@
 package at.cwiesner.android.visualtimer.ext.settings
 
+import at.cwiesner.android.visualtimer.ext.domain.ConfirmTarget
+import at.cwiesner.android.visualtimer.ext.domain.decodeConfirmTargets
+import at.cwiesner.android.visualtimer.ext.domain.encodeConfirmTargets
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -213,6 +216,19 @@ class SettingsRepo(
      */
     val keepScreenOn: Flow<Boolean> = prefs.map { it[KEY_KEEP_SCREEN_ON] ?: true }
 
+    /**
+     * 删除前二次确认的**总开关**。
+     *
+     * 默认 `true`（用户要求）：误删代价高，宁可多点一下。
+     * 具体哪几类要问，由 [confirmTargets] 细控。
+     */
+    val confirmBeforeDelete: Flow<Boolean> = prefs.map { it[KEY_CONFIRM_DELETE] ?: true }
+
+    /** 哪些删除类型需要二次确认（默认全选）；与 [confirmBeforeDelete] 是「与」的关系。 */
+    val confirmTargets: Flow<Set<ConfirmTarget>> = prefs.map {
+        decodeConfirmTargets(it[KEY_CONFIRM_TARGETS])
+    }
+
     /** 网格列数：1=单列大表盘，2=两列，3=三列小表盘。 */
     val gridColumns: Flow<Int> = prefs.map {
         (it[KEY_GRID_COLUMNS]?.toIntOrNull() ?: 2).coerceIn(1, 8)
@@ -386,6 +402,19 @@ class SettingsRepo(
         store.edit { it[KEY_KEEP_SCREEN_ON] = enabled }
     }
 
+    suspend fun setConfirmBeforeDelete(enabled: Boolean) {
+        store.edit { it[KEY_CONFIRM_DELETE] = enabled }
+    }
+
+    /** 开关某一类删除的二次确认（其余保持不变）。 */
+    suspend fun setConfirmTarget(target: ConfirmTarget, enabled: Boolean) {
+        store.edit { prefs ->
+            val current = decodeConfirmTargets(prefs[KEY_CONFIRM_TARGETS])
+            val next = if (enabled) current + target else current - target
+            prefs[KEY_CONFIRM_TARGETS] = encodeConfirmTargets(next)
+        }
+    }
+
     suspend fun setGridColumns(n: Int) {
         store.edit { it[KEY_GRID_COLUMNS] = n.coerceIn(1, 8).toString() }
     }
@@ -410,6 +439,8 @@ class SettingsRepo(
         private val KEY_OVERLAY = booleanPreferencesKey("overlay_enabled")
         private val KEY_BACKGROUND = booleanPreferencesKey("background_enabled")
         private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        private val KEY_CONFIRM_DELETE = booleanPreferencesKey("confirm_before_delete")
+        private val KEY_CONFIRM_TARGETS = stringPreferencesKey("delete_confirm_targets")
     private val KEY_NOTIFICATION = booleanPreferencesKey("notification_enabled")
         private val KEY_GRID_COLUMNS = stringPreferencesKey("grid_columns")
         private val KEY_FLASH_INTERVAL = stringPreferencesKey("flash_interval_millis")

@@ -24,7 +24,6 @@ import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.data.StepSequence
 import at.cwiesner.android.visualtimer.ext.data.Step
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
-import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.AiCompileDialog
 
@@ -47,26 +46,6 @@ import at.cwiesner.android.visualtimer.ext.ui.common.AiCompileDialog
  * 避免这里再依赖 `db` / `scope`，也让每个函数都能一眼看清副作用在哪。
  */
 
-/**
- * 「删除序列」确认框。
- *
- * 之所以要确认而不是像卡片那样画个垃圾桶：网格卡片上的长按已被**拖拽排序**占用，
- * 卡片里也不该再叠点击层（会给 `DraggableGrid` 的手势留破口）。
- */
-@Composable
-internal fun SequenceDeleteConfirm(
-    sequence: StepSequence?,
-    onDismiss: () -> Unit,
-    onConfirm: (StepSequence) -> Unit,
-) {
-    if (sequence == null) return
-    ConfirmDeleteDialog(
-        title = "删除序列",
-        text = "「" + sequence.name + "」及其全部阶段会被永久删除，无法撤销。",
-        onDismiss = onDismiss,
-        onConfirm = { onConfirm(sequence) },
-    )
-}
 
 /**
  * AI 编译器第 1 步：碎片念头 → 阶段草稿。
