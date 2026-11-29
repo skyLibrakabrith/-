@@ -493,7 +493,7 @@ internal fun pickColor(
                 // 没配阈值时用红绿灯连续色带：满格绿 → 到点红
                 ExtColors.trafficColor(frac)
             } else {
-                colorForRemaining(remainingMillis, running, thresholdMinutes, thresholdColors)
+                colorForRemaining(remainingMillis, thresholdMinutes, thresholdColors)
             }
 
         at.cwiesner.android.visualtimer.ext.settings.ColorMode.Interval -> {
@@ -534,16 +534,23 @@ internal fun pickColor(
  *
  * 阈值列表按剩余分钟数降序；剩余时间落进哪一档就用哪一档的颜色。
  * 剩余时间还大于第一档时，用第一档颜色。
+ *
+ * ## 为什么这里不判断 `running`
+ *
+ * 原来开头有一句 `if (!running) return ExtColors.Primary` —— 于是**阈值模式下
+ * 一按暂停，盘面立刻从橙色跳回主色**，看起来像被重置了。而另外两种模式
+ * （Interval / Fraction）没有这个分支，于是「暂停不变色」的承诺只对两种模式成立。
+ *
+ * 「刚开始、还没有任何进度」那种情况已经由 [pickColor] 的
+ * `!running && frac >= 0.999f` 处理掉了，这里不需要再判一次。
  */
 internal fun colorForRemaining(
     remainingMillis: Long,
-    running: Boolean,
     thresholdMinutes: List<Long>,
     thresholdColors: List<Color>,
 ): Color {
-    if (!running) return ExtColors.Primary
     if (thresholdMinutes.isEmpty() || thresholdColors.isEmpty()) {
-        // 无配置时退回内置四段
+        // 无配置时退回内置四段（按剩余小时/分钟粗分）
         return when {
             remainingMillis > 60 * 60_000L -> ExtColors.Primary
             remainingMillis > 10 * 60_000L -> ExtColors.Amber
@@ -551,14 +558,53 @@ internal fun colorForRemaining(
             else -> ExtColors.Red
         }
     }
+    val idx = thresholdBucketOf(remainingMillis, thresholdMinutes)
+    return thresholdColors.getOrElse(idx) { ExtColors.Primary }
+}
+
+/**
+ * 剩余时间落在第几档阈值（纯 `Int`，不碰 Compose 的 `Color`）。
+ *
+ * 抽出来的两个原因：
+ *
+ * 1. **能单测**：`Color` 来自 compose-ui-graphics，本机的 `run_tests.py` 跑架
+ *    不带那个 jar（`NoClassDefFoundError`），所以返回 `Color` 的函数测不了。
+ * 2. **发色决策与颜色表分离**：档位是逻辑，"第几档用什么颜色"是配置。
+ *
+ * ## 规则：取**最后一个**命中的档位
+ *
+ * 阈值列表按剩余分钟数**降序**存储（`SettingsRepo` 用 `sortedByDescending`），
+ * 例如 `[10, 5]` 表示「剩 10 分钟换色」「剩 5 分钟再换一次」。
+ *
+ * 原来的循环是**从头**找第一个 `mins <= threshold[i]`：
+ *
+ * ```
+ * thresholds = [10, 5]
+ * 剩 6 分钟 → 6 <= 10 命中 i=0          → 第 0 档  ✅
+ * 剩 3 分钟 → 3 <= 10 就在 i=0 返回了！  → 第 0 档  ❌ 本该是第 1 档
+ * ```
+ *
+ * 于是**只有最大的那个阈值生效**，后面的档位永远不会变色。
+ * 正确做法是从后往前找第一个命中的（即最紧的那一档）——
+ * 剩 3 分钟时 `3 <= 5`（i=1）先命中，返回 1。
+ *
+ * 剩余大于所有阈值时返回 `0`（最宽松的一档）。
+ *
+ * 注意**没有 `running` 参数** —— 暂停不该改变档位。原来
+ * `colorForRemaining` 开头有 `if (!running) return ExtColors.Primary`，
+ * 于是阈值模式下一按暂停就跳色，而另外两种模式不会（见 2.11）。
+ */
+internal fun thresholdBucketOf(
+    remainingMillis: Long,
+    thresholdMinutes: List<Long>,
+): Int {
+    if (thresholdMinutes.isEmpty()) return 0
     val mins = remainingMillis / 60_000L
-    for (i in thresholdMinutes.indices) {
-        if (mins <= thresholdMinutes[i]) {
-            return thresholdColors.getOrElse(i) { ExtColors.Primary }
-        }
+    // 从最紧的一档往前走：第一个命中的就是该用的档位
+    for (i in thresholdMinutes.indices.reversed()) {
+        if (mins <= thresholdMinutes[i]) return i
     }
-    // 大于所有阈值 → 用第一档（最宽松）的颜色
-    return thresholdColors.firstOrNull() ?: ExtColors.Primary
+    return 0
 }
 
 /** 手势位置 → 圈的比例（12 点为 0，顺时针 0..1）。 */
