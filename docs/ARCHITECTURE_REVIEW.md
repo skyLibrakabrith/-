@@ -41,13 +41,13 @@
 | 2.5 | 「已过期」3 个判据给出相反结论 | ✅ 已修 | 判据收敛到 `PanelRunner.expired` / `isOverdue`，其余全走 `isOverdue` |
 | 2.6 | 列表删除文案说"已删除"但只解除关联 | ⚠️ 仍存在 | `PanelsScreen:815` 有注释承认，文案未改 |
 | 2.7 | 「组」功能入口不可达 | 未复核 | `GroupEditorDialog` 在 `PanelsScreen:1067` |
-| 2.8 | 时长上限三套口径 | 未复核 | — |
+| 2.8 | 时长上限三套口径 | ✅ 已修 | 实为 `maxMinutes = 60` **在 5 个文件各写一遍** → 抽成 `domain.DIAL_MAX_DRAG_MINUTES`（`2064555`） |
 | 2.9 | 阈值色阶漂移 | 未复核 | — |
 | 2.10 | 时长/时刻格式化 6 个实现 | ✅ 已修 | 收敛为 `DeadlineCalculator.formatRemaining` 一个 |
 | 2.11 | 阈值模式下暂停仍变色 | ✅ 已修 | 删掉 `colorForRemaining` 里的 `if (!running) return Primary`；`colorForRemaining` 现在**不接收 `running`**（`9a24945`）。顺带发现并修了「只有最大阈值生效」的取档 bug |
 | 2.12 | 序列暂停引擎有实现、UI 没入口 | ✅ 已修 | 全屏页有「暂停/继续」；且暂停现在会归档（`SequenceSessionArchiver`） |
 | 2.13 | 三个设置项存得有、读得没有 | ✅ 已修 | 23 个设置项里仅 `ready`（内部标志）无外部引用 |
-| 2.14 | 改提醒配置后运行中的计时器仍用旧配置 | 未复核 | — |
+| 2.14 | 改提醒配置后运行中的计时器仍用旧配置 | ✅ 已修 | 两处入口只写库不同步运行时 → 新增 `PanelRunner.updateAlertProfile` 并在「提醒类型」按钮与编辑对话框两处调用（`4c4f375`） |
 | 2.15 | 两条创建路径字段规则不同 | 未复核 | — |
 | 2.16 | `locked` 回填在写回路径被抹掉 | ⚠️ 部分 | `PanelsScreen:1548` 有 `keepDeadline && editingTimer.locked` 保护，仍需实测 |
 | 2.17 | `timeoutAutoAdvance` 是死字段 | 🔕 保留 | 确认无任何代码读它驱动行为。产品决定是「超时后必须用户点击」，所以**不该实现**；字段留着只为备份 schema 兼容，KDoc 已写明（`9a24945`） |
@@ -83,6 +83,9 @@
 | `fe57e1d` | 序列保存的 DB 级联 + 引擎同步移出 Composable（`PanelsActions.kt`） |
 | `9a24945` | 阈值模式暂停跳色 + **只有最大阈值生效**（复核 §2.11 时新发现） |
 | `b1dc5c8` | 到点通知文案与实际行为对齐（§2.3） |
+| `2064555` | 表盘拖拽量程抽成 `DIAL_MAX_DRAG_MINUTES`（§2.8） |
+| `e081691` | `resolve.js` 漏索引顶层 `const val` 导致误报 BROKEN（工具修复） |
+| `4c4f375` | 改提醒配置同步运行时（§2.14） |
 
 ---
 
