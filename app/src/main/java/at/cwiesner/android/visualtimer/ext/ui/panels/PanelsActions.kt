@@ -1,6 +1,7 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
 import at.cwiesner.android.visualtimer.ext.data.AppDatabase
+import at.cwiesner.android.visualtimer.ext.data.Panel
 import at.cwiesner.android.visualtimer.ext.data.AlertProfile
 import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
@@ -521,3 +522,18 @@ internal fun sequencesToUnhook(
     allSequences: List<StepSequence>,
     deletedPanelId: Long,
 ): List<StepSequence> = allSequences.filter { it.panelId == deletedPanelId }
+
+/**
+ * 确保至少有一个面板，返回要用的面板 id。
+ *
+ * 首页「整理念头」需要一个面板来挂序列；但新装用户可能一个面板都没有。
+ * 这时**静默建一个默认面板**，而不是弹「先建一个面板」把用户挡回去 ——
+ * 用户此刻的意图是"整理念头"，不是"管理面板"。
+ *
+ * 已有面板时直接返回第一个，不新建。
+ */
+internal suspend fun ensureDefaultPanel(db: AppDatabase): Long {
+    val existing = db.panelDao().observeAllOnce()
+    existing.firstOrNull()?.let { return it.id }
+    return db.panelDao().upsert(Panel(name = "默认面板", sortOrder = 0))
+}

@@ -103,6 +103,8 @@ fun PanelsScreen(
 
     /** 待确认的一次删除。关闭确认框 = 放弃。 */
     var pendingConfirm by remember { mutableStateOf<PendingConfirm?>(null) }
+    // 🧠 整理念头：输入 → 排序/估时 → 建序列（首页也用同一套，见 AiCompileFlow）
+    val compileFlow = rememberAiCompileFlow()
 
     /**
      * AI 懒人版「加计时器」对话框。
@@ -172,11 +174,9 @@ fun PanelsScreen(
     var renamingPanel by renamingPanelState
 
     // Compiler：碎片念头 → 序列。三步：拆 → 排 → 估。
-    var showCompileDialog by remember { mutableStateOf(false) }
     // 拆完待排的结果；非 null 时打开排序界面
     var compileGroups by remember { mutableStateOf<List<at.cwiesner.android.visualtimer.ext.llm.TodoGroup>?>(null) }
     // 记住要建到哪个面板（用户可能在排序期间切了面板）
-    var compilePanelId by remember { mutableStateOf<Long?>(null) }
 
     // 列表视图里「拆解」：非 null 表示要拆的是这个已有计时器（拆完替换它）
     val splitTargetTimerState = remember { mutableStateOf<TimerItem?>(null) }
@@ -224,6 +224,8 @@ fun PanelsScreen(
         lastHandledActionTick = actionsSignal
 
         when (action) {
+            // 手动创建（轮盘 / 精确 / 截止时刻）—— AI 关闭或用户明确想自己填时走这条
+            PanelAction.ManualCreate -> showNewTimer = true
             PanelAction.NewSequence -> {
                 scope.launch {
                     val pid = currentPanel?.id ?: return@launch
@@ -232,9 +234,6 @@ fun PanelsScreen(
                     )
                     editingSequenceId = id
                 }
-            }
-            PanelAction.Compile -> {
-                showCompileDialog = true
             }
         }
         // 消费掉，防止重建后被重放
@@ -537,11 +536,8 @@ fun PanelsScreen(
                                 toast = { msg -> toast(msg) },
                             )
                         }
-                        // 多步流程：交给现有的「排序 → 估时 → 建序列」流程
-                        is SmartCreatePlan.Sequence -> {
-                            compileGroups = plan.groups
-                            compilePanelId = pid
-                        }
+                        // 多步流程：交给同一套「排序 → 估时 → 建序列」流程
+                        is SmartCreatePlan.Sequence -> compileFlow.openWith(plan.groups, pid)
                     }
                 }
             },
@@ -717,43 +713,17 @@ fun PanelsScreen(
         },
     )
 
-    AiCompileOverlay(
-        visible = showCompileDialog,
-        panelId = currentPanel?.id,
-        onDismiss = { showCompileDialog = false },
-        onApply = { groups ->
-            showCompileDialog = false
-            val pid = currentPanel?.id ?: run {
-                toast("先选一个面板")
-                return@AiCompileOverlay
-            }
-            compileGroups = groups
-            compilePanelId = pid
+    // 整理念头两步对话框（首页共用同一套实现）
+    AiCompileFlowHost(
+        flow = compileFlow,
+        db = db,
+        currentPanelId = currentPanel?.id,
+        toast = { msg -> toast(msg) },
+        onSequenceCreated = { seqId ->
+            // 直接打开序列编辑器 —— 用户仍可能想再调顺序
+            editingSequenceId = seqId
         },
     )
-
-    // Compiler 第 2、3 步：排序 + 估时 + 建序列
-    val pendingCompile = compileGroups
-    CompileReviewOverlay(
-        groups = pendingCompile,
-        onDismiss = { compileGroups = null },
-        onConfirm = { orderedSteps ->
-            compileGroups = null
-            scope.launch {
-                // 落库细节在 `PanelsActions.createSequenceFromCompileSteps` 里。
-                val seqId = createSequenceFromCompileSteps(
-                    db = db,
-                    fallbackPanelId = compilePanelId ?: currentPanel?.id,
-                    steps = orderedSteps,
-                    existingSequences = panelSequences,
-                    toast = { msg -> toast(msg) },
-                )
-                // 直接打开序列编辑器 —— 用户仍可能想再调
-                editingSequenceId = seqId
-            }
-        },
-    )
-
     // ---- 列表视图的「✨ 拆解」：把已有计时器拆成一个序列 ----
     //
     // 用户在列表里选中一个计时器后点拆解，走这条路径。

@@ -44,6 +44,6 @@ enum class PanelAction {
     /** 在当前面板里新建一个空序列。 */
     NewSequence,
 
-    /** Compiler：把碎片念头整理成计时器放进当前面板。 */
-    Compile,
+    /** 手动创建计时器（轮盘 / 精确 / 截止时刻）。 */
+    ManualCreate,
 }

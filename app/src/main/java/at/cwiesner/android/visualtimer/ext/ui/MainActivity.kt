@@ -282,9 +282,9 @@ private fun MainScaffold(onPreviewFlash: () -> Unit = {}) {
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("🧠 整理念头") },
+                                    text = { Text("手动创建倒计时") },
                                     onClick = {
-                                        pendingPanelAction = PanelAction.Compile
+                                        pendingPanelAction = PanelAction.ManualCreate
                                         panelActionsTick++
                                     },
                                 )

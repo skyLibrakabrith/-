@@ -1,5 +1,8 @@
 package at.cwiesner.android.visualtimer.ext.ui.home
 
+import at.cwiesner.android.visualtimer.ext.ui.panels.rememberAiCompileFlow
+import at.cwiesner.android.visualtimer.ext.ui.panels.ensureDefaultPanel
+import at.cwiesner.android.visualtimer.ext.ui.panels.AiCompileFlowHost
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -86,6 +89,9 @@ fun HomeScreen(modifier: Modifier = Modifier) {
     // 局部状态活不过一次重组。
     var pendingDeadline by remember { mutableStateOf<PendingDeadline?>(null) }
 
+    // 🧠 整理念头：复用面板页那套两步流程（输入 → 排序/估时 → 建序列）
+    val compileFlow = rememberAiCompileFlow()
+
     fun toast(msg: String) {
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
@@ -144,23 +150,18 @@ fun HomeScreen(modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // 原来这里是「创建倒计时」—— 它和「创建 DDL」都是"把盘面目标时刻变成一个计时器"，
+            // 两个按钮做同一件事。按用户要求：这一个换成「整理念头」（碎念 → 序列），
+            // DDL 保留（它多走一步"提前提醒"，语义不同）。
             BigAction(
-                text = "创建倒计时",
+                text = "🧠 整理念头",
                 modifier = Modifier.weight(1f),
                 primary = true,
             ) {
                 scope.launch {
-                    createTimer(
-                        db = db,
-                        panels = panels,
-                        kind = TimerKind.Countdown,
-                        durationMillis = remaining,
-                        deadline = null,
-                        label = "到 " + clockText(target),
-                    )
-                    toast("已创建倒计时：剩余 " +
-                        at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
-                            .formatRemaining(remaining))
+                    // 没有面板时静默建一个默认面板，别把用户挡回去
+                    val pid = ensureDefaultPanel(db)
+                    compileFlow.openInput(pid)
                 }
             }
             BigAction(
@@ -208,6 +209,18 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                 },
             )
         }
+
+        // 整理念头两步对话框（与面板页同一套实现）
+        AiCompileFlowHost(
+            flow = compileFlow,
+            db = db,
+            currentPanelId = panels.firstOrNull()?.id,
+            toast = { msg -> toast(msg) },
+            onSequenceCreated = {
+                // 首页不切换选中面板（序列挂第一个面板），只提示去哪看
+                toast("已生成序列，去「面板」页查看")
+            },
+        )
 
         // 常用快速选项
         Text("快速", fontSize = 12.sp, color = ExtColors.TextDim)
