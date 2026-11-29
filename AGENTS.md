@@ -114,7 +114,7 @@ app/src/main/java/at/cwiesner/android/visualtimer/ext/
                               `panels/` 反向依赖 `ui/`，是 §2.20 的循环依赖）
 ```
 
-规模：**131 个 Kotlin 文件 / 30,080 行**（102 个 main / 25,297 行 + 29 个 test / 4,783 行）。
+规模：**143 个 Kotlin 文件 / 31,682 行**（109 个 main / 26,549 行 + 34 个 test / 5,133 行）。
 
 ### PanelRunner —— 倒计时为什么不会丢
 
@@ -210,6 +210,10 @@ app/src/main/java/at/cwiesner/android/visualtimer/ext/
 | `sequence_overlay` | 序列悬浮窗（前台通知） | MIN |
 | `timer_keepalive` | 保活前台服务 | MIN |
 
+> 锁屏显示：`timer_alerts` 的通知显式设了 `VISIBILITY_PUBLIC`，锁屏上能看到剩余时间。
+> **不要**去设渠道的 `lockscreenVisibility` —— 渠道创建后应用改不动它（实测写入后仍是
+> `NO_OVERRIDE=-1000`）；而 NO_OVERRIDE 正好由每条通知自己的 visibility 决定。
+
 > 曾有一个 `sequence_running` 渠道（`SequenceService`），**已删除**：
 > 它依赖一个从未向 AlarmManager 注册过的 receiver，永远启动不了。
 
@@ -296,6 +300,8 @@ adb shell dumpsys notification --noredact | grep visualtimer  # 通知
 | 2 | 拖拽排序**不支持边缘自动滚动**（格子超出屏幕后拖不到远处） | `DraggableGrid` |
 | 3 | 单击要等双击窗口（约 300ms）才响应；本版 Compose 的 `combinedClickable` **没有** `doubleClickTimeoutMillis` / `hasDoubleClick` 参数 | 手势 |
 | 4 | `PanelsScreen` 已从 **1741 行单函数**拆到 **6 个文件**：`PanelsScreen` 969（组合根：状态 + 各 overlay 调用点）/ `PanelsScaffold` 665（`Scaffold` 外壳，515 行主体逐字未改）/ `PanelsActions` 506 / `PanelsSequenceDialogs` 195 / `PanelsGroupDialogs` 149 / `PanelsTimerDialogs` 99。外壳用 `PanelsScaffoldUi`（`state` + 18 个 `MutableState` + `modifier`/`toast`/2 个 suspend 局部函数）承接，**不依赖 48 个散装参数**。方法见 `docs/ARCHITECTURE_REVIEW.md` §0.5 —— **按单个块量依赖**，不要拿整块的行数下结论。|
+| 5 | 锁屏悬浮窗依赖 `SYSTEM_ALERT_WINDOW`（Android 10+ 后台启动 Activity 必需）。没权限时**只降级为锁屏通知**，设置页有红字提示 —— 不是 bug | `service/LockScreenPresenter.kt` |
+| 6 | 「加计时器」的 AI 懒人版在 **AI 关闭时回退到手动对话框**（否则关掉 AI 的用户无法加计时器）。手动入口在长按底栏「面板」→「手动创建倒计时」 | `PanelsScreen.onFabClick` |
 
 > 曾列在这里的「`tools/unused2.js` 的 `> 1` 漏报」**已经修好了**：
 > 实际检查逻辑是 `if (!unused.length) continue`（不管几个都报），

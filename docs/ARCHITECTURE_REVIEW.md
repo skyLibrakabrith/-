@@ -1030,3 +1030,69 @@ class PanelActions(
 | 四个静态检查 | 全部通过 | `resolve` / `unused2` / `checkbraces` / `kotlin_lint` |
 
 **静态检查全绿 ≠ 没有 bug**：本报告 §2.1–§2.7 全部是"能编译、检查也过"的行为错误。
+
+---
+
+## 四、2026-11-29 体验改造（8 项）
+
+这一轮不是"复审报告里的问题"，而是用户直接提的 8 条体验问题。记在这里是因为
+其中三条改动了**入口拓扑**，不写下来下次接手会看不懂为什么按钮不在原地。
+
+### 4.1 入口拓扑（改完之后）
+
+| 入口 | 现在做什么 | 以前 |
+|---|---|---|
+| 首页第一个大按钮 | 🧠 整理念头（碎念 → 序列） | 创建倒计时 |
+| 首页第二个大按钮 | 创建 DDL（不变） | 同 |
+| 面板页 FAB | **AI 懒人版**：一句话 → 模型判断单个计时器 or 序列 | 手动对话框 |
+| 长按底栏「面板」菜单 | 新建序列 / **手动创建倒计时** | 新建序列 / 整理念头 |
+
+两条约束（都写进了 `AGENTS.md` 已知问题）：
+
+1. **AI 关闭时 FAB 必须回退到手动对话框** —— 否则关掉 AI 的用户完全无法加计时器。
+   判断收在 `PanelsScreen.onFabClick`，没让外壳自己去读设置。
+2. **整理念头只有一份实现**：`AiCompileFlow` + `AiCompileFlowHost`。
+   首页按钮和「懒人版判定为序列」都走它 —— 这个项目历史上多次因为
+   "同一件事两条路径"而出 bug（DDL 不自动开始 / 提醒不落库）。
+
+### 4.2 删除确认的设计
+
+总开关 ∧ 每类单开（`ConfirmTarget` 五类），判据是纯函数
+`shouldConfirmDelete(master, target, enabled)`。
+
+- 闸门放在**组合根**（`PanelsScreen.guardedDelete`），外壳与各 overlay 只调用，
+  不各自读设置、不各自拼确认框（那种写法迟早漏一处）。
+- 原来序列删除有一个独立的 `SequenceDeleteConfirm`，现在删掉、统一走闸门 ——
+  否则会出现「先问一次闸门、再问一次对话框」的双确认。
+- 待确认项只放 `remember`，**不进 `rememberSaveable`**：进程重建后不该重放删除。
+
+### 4.3 锁屏显示的三条事实
+
+1. `TYPE_APPLICATION_OVERLAY` 的窗口**不会**显示在锁屏之上，这是系统限制 ——
+   所以锁屏悬浮窗只能是一个 `setShowWhenLocked(true)` 的透明 Activity
+   （`ui/LockOverlayActivity`，复用 `OverlayDialView` 画圆盘）。
+2. Android 10+ 后台启动 Activity 需要 `SYSTEM_ALERT_WINDOW`。没有权限时
+   **明确降级为仅锁屏通知**（`LockScreenPolicy.shouldShow` 的第五个条件 + logcat 记录 +
+   设置页红字），不静默失败。
+3. 渠道的 `lockscreenVisibility` 一旦创建就**改不动**（实测写入后仍是
+   `NO_OVERRIDE=-1000`）。而 NO_OVERRIDE 正好由每条通知自己的 visibility 决定，
+   所以在 `postNotification` 里逐条设 `VISIBILITY_PUBLIC` 才是正确做法。
+
+### 4.4 估时的两个层次
+
+| 入口 | 范围 | 带难度/背景 |
+|---|---|---|
+| 新建/编辑计时器「⏱ 估一下」 | 单个活动 | ✅ 本轮补上 |
+| CompileReviewDialog「估时并生成」 | 整张列表 | ✅ 早就有 |
+| 序列编辑器每阶段「⏱」 | 单条阶段 | ✅ 本轮新增 |
+
+实现上三者共用 `LlmPrompts.estimateUser/estimateListUser` 的参数约定：
+**给了就各占一行，不给就整行不出现**（不留空壳让模型编）。
+
+### 4.5 警报页视图误切换（真 bug）
+
+与 `PanelsScreen` 早先修过的是同一个坑：`if (tick > 0) 切换`。
+tick 由导航层持有、切过一次就永远 > 0，于是每次重建都再切一次。
+判据抽成 `domain/UiSignals.shouldHandleToggle(signal, lastHandled)`，两个页面共用，
+并有 `ToggleSignalTest` 钉住（反向验证：改回 `signal > 0` 时 4 个里 3 个失败）。
+
