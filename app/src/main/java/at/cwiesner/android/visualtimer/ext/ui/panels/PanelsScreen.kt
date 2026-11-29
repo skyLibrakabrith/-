@@ -1083,8 +1083,6 @@ fun PanelsScreen(
         onDismiss = { showNewPanel = false },
         onCreate = { name ->
             scope.launch {
-                // 落库逻辑保持内联：抽成独立函数后真机上出现过「面板建了、示例计时器没建」
-                // 的现象（原因未定位），为不走样先按原样写在调用点。
                 val panelId = db.panelDao().upsert(Panel(name = name, sortOrder = panels.size))
                 val timerId = db.timerDao().upsert(
                     TimerItem(label = "5 分钟", durationMillis = 300_000L),
