@@ -1,6 +1,12 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
 import androidx.compose.material3.AlertDialog
+import at.cwiesner.android.visualtimer.ext.ui.common.AiSplitDialog
+import at.cwiesner.android.visualtimer.ext.ui.ExtColors
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -12,6 +18,7 @@ import androidx.compose.runtime.setValue
 import at.cwiesner.android.visualtimer.ext.data.AlertProfile
 import at.cwiesner.android.visualtimer.ext.ui.sequences.StepDraft
 import at.cwiesner.android.visualtimer.ext.llm.TodoGroup
+import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.domain.TimerRuntime
 import at.cwiesner.android.visualtimer.ext.data.TimerGroup
 import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
@@ -250,5 +257,69 @@ internal fun CompileReviewOverlay(
         groups = groups,
         onDismiss = onDismiss,
         onConfirm = onConfirm,
+    )
+}
+
+/**
+ * 「合并为序列」对话框：给合并结果起个名字。
+ *
+ * `chosen` 由调用方按**当前列表顺序**取好传进来 —— 合并结果的阶段顺序
+ * 就是用户看到的顺序，这里不再排序。
+ */
+@Composable
+internal fun MergeToSequenceDialog(
+    visible: Boolean,
+    chosen: List<TimerItem>,
+    defaultName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (List<TimerItem>, String) -> Unit,
+) {
+    if (!visible) return
+    var mergeName by remember { mutableStateOf(defaultName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("合并为序列") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = mergeName,
+                    onValueChange = { mergeName = it },
+                    label = { Text("序列名称") },
+                    singleLine = true,
+                )
+                Text(
+                    "将合并 ${chosen.size} 个计时器为 ${chosen.size} 个阶段。",
+                    fontSize = 13.sp,
+                    color = ExtColors.TextSecondary,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onConfirm(chosen, mergeName.trim().ifBlank { "合并的序列" })
+                },
+            ) { Text("合并") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+/** 「✨ 拆解」：把一个计时器拆成阶段序列（AI）。 */
+@Composable
+internal fun AiSplitOverlay(
+    timer: TimerItem?,
+    onDismiss: () -> Unit,
+    onApply: (TimerItem, List<TodoStep>) -> Unit,
+) {
+    if (timer == null) return
+    AiSplitDialog(
+        onDismiss = onDismiss,
+        // 预填原计时器的名字，用户不用重打一遍
+        initialInput = timer.label ?: "",
+        onApply = { steps -> onApply(timer, steps) },
     )
 }

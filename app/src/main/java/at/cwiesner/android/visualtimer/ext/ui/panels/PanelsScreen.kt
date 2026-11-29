@@ -4,7 +4,6 @@ import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,16 +15,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -53,7 +49,6 @@ import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCreator
 import at.cwiesner.android.visualtimer.ext.domain.StepSequenceEngine
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
-import at.cwiesner.android.visualtimer.ext.ui.common.AiSplitDialog
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceEditorScreen
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceFocusScreen
 import kotlinx.coroutines.CancellationException
@@ -1139,37 +1134,34 @@ fun PanelsScreen(
     // 与序列编辑器里的「拆解」区别：那边是往现有序列里追加阶段，
     // 这边是**把计时器本身换成序列**（原计时器被移除）。
     val splitTarget = splitTargetTimer
-    if (splitTarget != null) {
-        AiSplitDialog(
-            onDismiss = { splitTargetTimer = null },
-            // 预填原计时器的名字，用户不用重打一遍
-            initialInput = splitTarget.label ?: "",
-            onApply = { steps ->
-                splitTargetTimer = null
-                scope.launch {
-                    val pid = currentPanel?.id
-                    if (pid == null) {
-                        toast("先选一个面板")
-                        return@launch
-                    }
-                    splitTimerIntoSequence(
-                        db = db,
-                        panelId = pid,
-                        timer = splitTarget,
-                        steps = steps,
-                        existingSequences = panelSequences,
-                        deleteTimer = { tid, panelRef -> deleteTimerRows(tid, panelRef) },
-                        onStepsChanged = {
-                            selectedIds = emptySet()
-                            state.refreshSteps()
-                        },
-                        onCreated = { seqId -> editingSequenceId = seqId },
-                        toast = { msg -> toast(msg) },
-                    )
+    AiSplitOverlay(
+        timer = splitTarget,
+        onDismiss = { splitTargetTimer = null },
+        onApply = { timer, steps ->
+            splitTargetTimer = null
+            scope.launch {
+                val pid = currentPanel?.id
+                if (pid == null) {
+                    toast("先选一个面板")
+                    return@launch
                 }
-            },
-        )
-    }
+                splitTimerIntoSequence(
+                    db = db,
+                    panelId = pid,
+                    timer = timer,
+                    steps = steps,
+                    existingSequences = panelSequences,
+                    deleteTimer = { tid, panelRef -> deleteTimerRows(tid, panelRef) },
+                    onStepsChanged = {
+                        selectedIds = emptySet()
+                        state.refreshSteps()
+                    },
+                    onCreated = { seqId -> editingSequenceId = seqId },
+                    toast = { msg -> toast(msg) },
+                )
+            }
+        },
+    )
 
     // ---- 列表视图的「合并为序列」：把选中的计时器 / 序列合成一个序列 ----
     //
@@ -1181,64 +1173,38 @@ fun PanelsScreen(
     //   · 倒计时 → 一个阶段（用它自己的名称与时长）
     //   · 序列   → 把它**已有的全部阶段**展开进来（按 order）
     // 合并完删除原计时器/序列（与拆解一致：产物取代原物，不留重复内容）。
-    if (mergeDialogOpen) {
+    MergeToSequenceDialog(
+        visible = mergeDialogOpen,
         // 按当前列表顺序取选中项，这样合并结果的阶段顺序 = 用户看到的顺序
-        val chosen = timers.filter { it.id in selectedIds }
-        var mergeName by remember { mutableStateOf("合并 " + ArchiveDates.dayTitle(ArchiveDates.today())) }
-        AlertDialog(
-            onDismissRequest = { mergeDialogOpen = false },
-            title = { Text("合并为序列") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = mergeName,
-                        onValueChange = { mergeName = it },
-                        label = { Text("序列名称") },
-                        singleLine = true,
-                    )
-                    Text(
-                        "将合并 ${chosen.size} 个计时器为 ${chosen.size} 个阶段。",
-                        fontSize = 13.sp,
-                        color = ExtColors.TextSecondary,
-                    )
+        chosen = timers.filter { it.id in selectedIds },
+        defaultName = "合并 " + ArchiveDates.dayTitle(ArchiveDates.today()),
+        onDismiss = { mergeDialogOpen = false },
+        onConfirm = { chosen, name ->
+            scope.launch {
+                val pid = currentPanel?.id
+                if (pid == null) {
+                    toast("先选一个面板")
+                    return@launch
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        mergeDialogOpen = false
-                        val name = mergeName.trim().ifBlank { "合并的序列" }
-                        scope.launch {
-                            val pid = currentPanel?.id
-                            if (pid == null) {
-                                toast("先选一个面板")
-                                return@launch
-                            }
-                            // 建序列 / 插阶段 / 删原计时器的顺序与理由见
-                            // `PanelsActions.mergeTimersIntoSequence` 的 KDoc。
-                            mergeTimersIntoSequence(
-                                db = db,
-                                panelId = pid,
-                                existingSequences = panelSequences,
-                                timers = chosen,
-                                name = name,
-                                deleteTimer = { tid, panelRef -> deleteTimerRows(tid, panelRef) },
-                                onStepsChanged = {
-                                    selectedIds = emptySet()
-                                    state.refreshSteps()
-                                },
-                                onCreated = { seqId -> editingSequenceId = seqId },
-                                toast = { msg -> toast(msg) },
-                            )
-                        }
+                // 建序列 / 插阶段 / 删原计时器的顺序与理由见
+                // `PanelsActions.mergeTimersIntoSequence` 的 KDoc。
+                mergeTimersIntoSequence(
+                    db = db,
+                    panelId = pid,
+                    existingSequences = panelSequences,
+                    timers = chosen,
+                    name = name,
+                    deleteTimer = { tid, panelRef -> deleteTimerRows(tid, panelRef) },
+                    onStepsChanged = {
+                        selectedIds = emptySet()
+                        state.refreshSteps()
                     },
-                ) { Text("合并") }
-            },
-            dismissButton = {
-                TextButton(onClick = { mergeDialogOpen = false }) { Text("取消") }
-            },
-        )
-    }
+                    onCreated = { seqId -> editingSequenceId = seqId },
+                    toast = { msg -> toast(msg) },
+                )
+            }
+        },
+    )
 
     // ---- 长按面板名重命名 ----
     //
