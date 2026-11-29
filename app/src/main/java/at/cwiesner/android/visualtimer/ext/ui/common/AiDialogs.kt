@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.common
 
+import at.cwiesner.android.visualtimer.ext.domain.AiDialogDraft
 import at.cwiesner.android.visualtimer.ext.settings.SettingsRepo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -96,6 +97,23 @@ fun <T> AiPromptDialog(
     var result by remember { mutableStateOf<T?>(null) }
     var tuning by remember { mutableStateOf(AiTuning()) }
 
+    /**
+     * 结果是否已经「采用」。
+     *
+     * 只用于决定关闭时要不要清草稿：**只有真正采用了**才清。
+     * 原来写的是 `if (result != null) ""` —— 于是"生成了结果但不满意、直接取消"
+     * 会把用户打的那段字也一起清掉，正是用户说的"字白打了"。
+     */
+    var applied by remember { mutableStateOf(false) }
+
+    /**
+     * 结果是否是**旧参数**算出来的。
+     *
+     * 改颗粒度/难度/背景时不会（也不该）把结果立刻清掉 —— 用户可能只是想看看
+     * 新参数会算出什么。但必须**明确提示**它是旧的，否则用户会拿着旧结果去采用。
+     */
+    var resultStale by remember { mutableStateOf(false) }
+
     // ---- 网络慢时的「只是提醒」----
     //
     // 需求原话：「网络卡的时候 AI 可能没办法在 20s 内把数据传到设备，
@@ -139,11 +157,38 @@ fun <T> AiPromptDialog(
         if (draftKey != null) {
             val text = input
             scope.launch {
-                // 已经产生结果说明用户走完了流程，草稿不再需要
-                runCatching { settings.setDraft(draftKey, if (result != null) "" else text) }
+                // **只有真正采用了结果**才清草稿。
+                // 只"生成过但没采用"（不满意 / 改完参数还想再试）时必须保留，
+                // 否则用户辛苦打的那段字就白打了。
+                // 判据在 domain/AiDialogDraft：只有真正采用过才清
+                runCatching { settings.setDraft(draftKey, AiDialogDraft.draftToPersist(applied, text)) }
             }
         }
         onDismiss()
+    }
+
+    /**
+     * 跑一次 AI 调用。
+     *
+     * 抽成函数而不是写在按钮的 onClick 里：现在有**两个**入口会触发它
+     * （首次生成 / 「重新生成」），逻辑必须完全一致。
+     */
+    fun runOnce() {
+        if (loading || input.isBlank()) return
+        loading = true
+        error = null
+        resultStale = false
+        requestJob = scope.launch {
+            when (val r = run(ai, input, tuning)) {
+                is AiResult.Ok -> result = r.value
+                is AiResult.Failed -> {
+                    // 失败时保留上一份结果的可用性判断：清掉，避免误采用
+                    error = r.message
+                    result = null
+                }
+            }
+            loading = false
+        }
     }
 
     // 用 collectAsState 而不是 LaunchedEffect+局部 state：
@@ -186,18 +231,27 @@ fun <T> AiPromptDialog(
                         help = "越高拆得越细（1=3~4 步，5=8~12 步）",
                         value = tuning.granularity,
                         enabled = !loading,
-                        onChange = { tuning = tuning.copy(granularity = it) },
+                        onChange = {
+                            tuning = tuning.copy(granularity = it)
+                            if (result != null) resultStale = true
+                        },
                     )
                     LevelSlider(
                         label = "难度",
                         help = "越高估时越保守（含启动摩擦、卡壳、返工）",
                         value = tuning.difficulty,
                         enabled = !loading,
-                        onChange = { tuning = tuning.copy(difficulty = it) },
+                        onChange = {
+                            tuning = tuning.copy(difficulty = it)
+                            if (result != null) resultStale = true
+                        },
                     )
                     OutlinedTextField(
                         value = tuning.context,
-                        onValueChange = { tuning = tuning.copy(context = it) },
+                        onValueChange = {
+                            tuning = tuning.copy(context = it)
+                            if (result != null) resultStale = true
+                        },
                         label = { Text("背景 / 理由（可空）") },
                         minLines = 1,
                         maxLines = 3,
@@ -224,33 +278,45 @@ fun <T> AiPromptDialog(
                 }
 
                 result?.let { r ->
-                    Text("预览（确认后才会写入）：", fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (resultStale) "预览（参数已改，这是**旧参数**的结果）" else "预览（确认后才会写入）",
+                        fontSize = 12.sp,
+                        color = if (resultStale) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     renderPreview(r)
                 }
             }
         },
         confirmButton = {
-            // 结果已经生成时按钮变成「采用」；改过输入会清掉结果，重新变回原动作
+            // 有结果时提供两个动作：**重新生成**（同一段文字 + 当前参数再算一次）
+            // 与 **采用**。改输入文字会清掉结果，回到单按钮的"生成"态。
             val hasResult = result != null
-            TextButton(
-                enabled = !loading && input.isNotBlank() && !aiOff,
-                onClick = {
-                    if (hasResult) {
-                        onApply(result as T)
-                    } else {
-                        loading = true
-                        error = null
-                        requestJob = scope.launch {
-                            when (val r = run(ai, input, tuning)) {
-                                is AiResult.Ok -> result = r.value
-                                is AiResult.Failed -> error = r.message
-                            }
-                            loading = false
-                        }
-                    }
-                },
-            ) { Text(if (hasResult) "采用" else actionLabel) }
+            if (hasResult) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        enabled = !loading && !aiOff,
+                        onClick = {
+                            // 放弃当前结果、按当前参数重算；输入框里的文字原样保留，
+                            // 用户不必重打（这正是这个按钮存在的理由）
+                            result = null
+                            runOnce()
+                        },
+                    ) { Text("重新生成") }
+                    TextButton(
+                        enabled = !loading && !aiOff,
+                        onClick = {
+                            applied = true
+                            onApply(result as T)
+                        },
+                    ) { Text("采用") }
+                }
+            } else {
+                TextButton(
+                    enabled = !loading && input.isNotBlank() && !aiOff,
+                    onClick = { runOnce() },
+                ) { Text(actionLabel) }
+            }
         },
         dismissButton = {
             TextButton(
