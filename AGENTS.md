@@ -85,7 +85,7 @@ node tools/checkbraces.js  # 花括号/圆括号平衡
 - CI：`.github/workflows/build.yml`，push 即触发；约 30 秒开始、**1–4 分钟**出结果。
 - 产物：Actions → Build APK → Artifacts → `visual-timer-ext-debug-apk`（`app-debug.apk`）。
 - **手势 / 悬浮窗 / 警报 / 闪烁**等真机行为**无法在无设备环境验证**，改完必须装机试。
-- **有单元测试**（`app/src/test`，**252 个 test，22 个 suite**）。CI 里 `testDebugUnitTest` 是独立一步，
+- **有单元测试**（`app/src/test`，**290 个 test，25 个 suite**）。CI 里 `testDebugUnitTest` 是独立一步，
   **这是本机唯一能"真跑"的验证手段**，改纯逻辑务必补测试。
 - **APK 可以直接覆盖安装**（2026-11-26 起）：`versionCode` 取 CI 的 `GITHUB_RUN_NUMBER`
   自动递增，且 CI 用仓库 secret `DEBUG_KEYSTORE_B64` 恢复固定 debug 证书。
@@ -101,6 +101,8 @@ app/src/main/java/at/cwiesner/android/visualtimer/ext/
 ├── ExtApplication.kt     应用入口：持有 DB / PanelRunner / StepSequenceEngine / 告警
 ├── data/                 Room 实体 + DAO（迁移全在 AppDatabase.kt）
 ├── domain/               PanelRunner / StepSequenceEngine / DeadlineCalculator
+│                         + DialFractions（表盘比例）/ OverlayPolicy（悬浮窗策略）
+│                         + ArchiveRules / SessionArchiver / SequenceSessionArchiver
 ├── alarm/                振动 / 闪屏 / 手电筒 / 耳机声音
 ├── service/              悬浮窗、告警悬浮窗、前台服务、开机恢复
 ├── io/                   导入导出（BackupFormat 定义 schema）
@@ -109,7 +111,7 @@ app/src/main/java/at/cwiesner/android/visualtimer/ext/
 └── ui/                   界面（panels/sequences/wheel/alerts/settings/home/duration/theme）
 ```
 
-规模：**80 个 Kotlin 文件 / 约 19,500 行**（含 app/src/test）。
+规模：**122 个 Kotlin 文件 / 28,799 行**（97 个 main / 24,321 行 + 25 个 test / 4,478 行）。
 
 ### PanelRunner —— 倒计时为什么不会丢
 
@@ -273,7 +275,12 @@ adb shell dumpsys notification --noredact | grep visualtimer  # 通知
 - `Modifier.layout { }` 是扩展函数，写成 `fun Modifier.xxx() = this.layout { ... }`。
 - Compose **局部声明有顺序**：局部函数 / `LaunchedEffect` 引用后面的 `val` 会编译失败
   （"Unresolved reference"）。
-- 全工程 50 处 `runCatching{}` 静默吞异常、只有 1 处 `Log`。新增代码请记日志，别让线上问题只能靠用户口述。
+- **静默吞异常分三类处理**（2026-11-29 收口，提交 `bc62b0c`）：
+  ① 失败=核心功能静默失效（`addView` / 前台服务起停 / 闹钟重建）→ **必须** `Log.w`；
+  ② 拖拽中的布局更新、收尾路径、硬件访问（手电筒被占用的 `CameraAccessException`）→
+  **可以**静默，但要在注释里写清为什么。
+  `service/` + `alarm/` 两层「无日志且无理由」的 `runCatching` 已清零。
+  新增代码沿用这个分类，别让线上问题只能靠用户口述。
 - **不要给 `.kt` / `build.gradle.kts` 加 UTF-8 BOM**（Gradle 脚本带 BOM 可能解析失败）。
   仓库根 `.gitattributes` 已固定 `eol=lf`。
 - 小步提交，一次一类改动。

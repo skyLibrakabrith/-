@@ -1,52 +1,108 @@
 # 架构与设计逻辑审查（Visual Timer Ext）
 
-> 审查方式：**纯静态阅读**（本机无 JDK / Android SDK / Gradle，不能编译）。
-> 辅助手段：`tools/resolve.js`、`tools/unused2.js`、`tools/checkbraces.js`、`tools/kotlin_lint.js`，
-> 外加一个自写的"函数体逐字重复"扫描脚本（临时目录运行，未改动仓库）。
-> 报告日期：2026-11-26。被审代码：`app/src/main/java/.../ext/`，**75 个 .kt / 约 14,570 行**。
+> 审查方式：**纯静态阅读**。
+> 辅助手段：`tools/resolve.js`、`tools/unused2.js`、`tools/checkbraces.js`、`tools/kotlin_lint.js`。
+>
+> **原报告日期：2026-11-26**（当时 75 个 .kt / 约 14,570 行）。
+> **复审日期：2026-11-29**，本机已具备完整构建链（JDK 17 + SDK + Gradle 8.11.1）,
+> 可以真正编译、跑单测、装机验证。
+> 当前被审代码：`app/src/main/java/.../ext/`，**97 个 .kt / 24,321 行**；
+> 测试 **25 个文件 / 290 个 `@Test` / 4,478 行**。Room **version 11 / 12 个实体**。
 >
 > **本报告不建议引入 ViewModel / Hilt / Navigation-Compose / 多模块工程。**
 > AGENTS.md 里"刻意精简依赖"的选择是对的，下面所有改法都在这个约束内可落地。
 
 ---
 
-## 0. 先看这里：文档与代码已经漂移的四处
+## 0. 复审状态（2026-11-29）
 
-这些不是挑剔文档：**过期描述直接影响后续判断**（§2.23）。
+### 0.1 原报告自身的漂移
 
-| 文档写的 | 代码实际 | 证据 |
+原报告说「本机无 JDK / SDK / Gradle，不能编译」，**这一条已经不再成立**：
+现在可以编译、跑单测（290 个）、装机验证。
+
+| 原报告写的 | 当前实际 |
+|---|---|
+| 75 个 .kt / 约 14,570 行 | **122 个（含 test）/ 28,799 行** |
+| 无单元测试 | **25 个测试类 / 290 个 `@Test`** |
+| Room 版本 7 | **version 11 / 12 个实体** |
+| 61 个 Kotlin 文件 | 122 个（含 test） |
+
+### 0.2 §2 设计问题的复审结论
+
+逐条复核过。**大部分已在 2026-11-26 之后修复**：
+
+| # | 问题 | 状态 | 证据 |
+|---|---|---|---|
+| 2.1 | 提前提醒全链路是死的 | ✅ 已修 | `attachLeadMinutes` / `leadAlerts` / `markFired` / `leadRowIdOf` 全接通（`ExtApplication:444,944,952`） |
+| 2.2 | `AlertProfile` 只用 1/4 字段 | ✅ 已修 | 7 个字段全部有外部引用（`vibrationRepeatIndex`/`screenFlash`/`torchFlash`/`soundEnabled` 均被读） |
+| 2.3 | 通知点了不停提醒 | 未复核 | — |
+| 2.4 | 改名会清掉运行时 | 未复核 | — |
+| 2.5 | 「已过期」3 个判据给出相反结论 | ✅ 已修 | 判据收敛到 `PanelRunner.expired` / `isOverdue`，其余全走 `isOverdue` |
+| 2.6 | 列表删除文案说"已删除"但只解除关联 | ⚠️ 仍存在 | `PanelsScreen:815` 有注释承认，文案未改 |
+| 2.7 | 「组」功能入口不可达 | 未复核 | `GroupEditorDialog` 在 `PanelsScreen:1067` |
+| 2.8 | 时长上限三套口径 | 未复核 | — |
+| 2.9 | 阈值色阶漂移 | 未复核 | — |
+| 2.10 | 时长/时刻格式化 6 个实现 | ✅ 已修 | 收敛为 `DeadlineCalculator.formatRemaining` 一个 |
+| 2.11 | 阈值模式下暂停仍变色 | 未复核 | — |
+| 2.12 | 序列暂停引擎有实现、UI 没入口 | ✅ 已修 | 全屏页有「暂停/继续」；且暂停现在会归档（`SequenceSessionArchiver`） |
+| 2.13 | 三个设置项存得有、读得没有 | ✅ 已修 | 23 个设置项里仅 `ready`（内部标志）无外部引用 |
+| 2.14 | 改提醒配置后运行中的计时器仍用旧配置 | 未复核 | — |
+| 2.15 | 两条创建路径字段规则不同 | 未复核 | — |
+| 2.16 | `locked` 回填在写回路径被抹掉 | ⚠️ 部分 | `PanelsScreen:1548` 有 `keepDeadline && editingTimer.locked` 保护，仍需实测 |
+| 2.17 | `timeoutAutoAdvance` 是死字段 | 未复核 | — |
+| 2.18 | 删除父删子留、孤儿行 | 未复核 | — |
+| 2.19 | Room 迁移链 / 降级清库风险 | ⚠️ 仍存在 | `fallbackToDestructiveMigrationOnDowngrade` 保留（见 AGENTS.md 已知问题 #1） |
+| 2.20 | 跨层循环依赖 `panels/` ↔ `ui/` | ⚠️ 仍存在 | `panels/PanelState.kt` 在 `panels/` 包但被 `ui/panels` 使用 |
+| 2.21 | 运行时在进程重启后全部丢失 | 🔕 部分接受 | 快照恢复会还原剩余时间但一律 `running=false`（**刻意设计**，见 `ExtApplication:786`） |
+| 2.22 | 静默吞异常没落实 | ✅ 已修（service/alarm） | 该两层「无日志且无理由」的 `runCatching` 已清零；其余层分类处理见提交 `bc62b0c` |
+| 2.23 | 文档与代码漂移 | ✅ 本节 | 本表即为修复 |
+
+### 0.3 §3 模块化问题的复审结论
+
+| # | 问题 | 状态 |
 |---|---|---|
-| Room **版本 6**，v1→v6 | **version = 7**，6 个迁移（1→2 … 6→7） | `data/AppDatabase.kt:207`、`:328` |
-| 已知问题 #1：`fallbackToDestructiveMigration()` 静默清库 | 已改成 `fallbackToDestructiveMigrationOnDowngrade()` + 启动期捕获 | `data/AppDatabase.kt:329`、`ExtApplication.kt:502-509` |
-| **无单元测试**，`app/src/test` 不存在 | **4 个测试文件 / 65 个 `@Test`** | `app/src/test/java/.../StepSequenceEngineTest.kt` 等 |
-| 61 个 Kotlin 文件 | 75 个（含 test） | 实测 |
+| 3.1 | `ExtApplication` 承担 5 种职责 | ⚠️ 仍存在（现在 933 行） |
+| 3.2 | 4 个前台服务各实现一遍同样东西 | ✅ 已修：抽出 `service/ForegroundServiceSupport.kt`，四份 → 一份（提交 `ed00fb1`） |
+| 3.3 | `ui/` 直调 DAO；`PanelsScreen` 单函数巨型 | ⚠️ 部分：`PanelState` 已接线成为唯一数据源，但 `PanelsScreen` 仍是巨型单函数 |
+| 3.4 | `PanelState` 是死代码 | ✅ 已修：`PanelsScreen:123` 使用 `rememberPanelState()` |
+| 3.5 | 职责错位的类 | 未复核 |
+| 3.6 | `domain/` 被 UI 打穿 | 未复核 |
+| 3.7 | 备份存两份面板顺序、只读一份 | 未复核 |
 
-其中"无单元测试"这条最有害：它让后续改动倾向于"复制一份 private 函数"
-（§2.10 的注释就是活证据），而不是"抽到 domain 加测试"。
+### 0.4 本轮（2026-11-29）新增的修复
+
+| 提交 | 内容 |
+|---|---|
+| `99f1b04` | 表盘比例抽成 `domain/DialFractions.kt`，修好**正计时圆环三处都不显示**（面板/全屏/悬浮窗） |
+| `689968a` | `domain/OverlayPolicy.kt`：悬浮窗只显示运行中的计时器（修僵尸圆盘）；修结构复用误判 |
+| `ed00fb1` | `ForegroundServiceSupport`：四个服务的通知样板四份 → 一份 |
+| `bc62b0c` | service/alarm 静默异常收口（分三类处理，不是一刀切） |
 
 ---
 
 ## 1. 现状架构图（实际依赖方向，不是 README 里的愿景）
 
-### 1.1 包与规模
+### 1.1 包与规模（2026-11-29 实测）
 
 ```
-ext/
-├── ExtApplication.kt            567   ← 唯一的"编排层"，混了 5 种职责（§3.1）
-├── data/                        445   Room 实体 + 6 个 DAO + 全部迁移
-├── domain/                      651   PanelRunner / StepSequenceEngine / DeadlineCalculator（纯 Kotlin）
-├── settings/SettingsRepo.kt     465   DataStore
-├── alarm/                       597   振动 / 闪屏 / 手电筒 / 耳机声 / AlertDispatcher
-├── service/                    1003   4 个前台服务 + 2 个 Receiver + 1 个自绘 View
-├── io/                          476   BackupFormat（DTO/ref）+ BackupManager（SAF）
-├── llm/                         816   HttpURLConnection 客户端 + 路由 + 提示词 + JSON 解析
-├── panels/PanelState.kt         262   ← **已死代码**（§3.4）
-└── ui/                         ~7000  12 个子包
-    ├── panels/    PanelsScreen 1348 / SequenceCell 586 / PanelDialogs 497 / TimerCells 402 …
-    ├── sequences/ SequencesScreen 428 / SequenceRunnerScreen 254 / SequenceFocusScreen 163 …
-    ├── wheel/     WheelTimerView 542 / NumberWheel 296 / HmsWheelPicker 228
-    └── settings/  SettingsScreen 594 / AiSettingsCard 255
+ext/                                     24,321 行 / 97 个 .kt
+├── ExtApplication.kt                      933   ← 唯一的"编排层"，仍混多种职责（§3.1）
+├── ui/                                 14,224   12 个子包，占全仓 58%
+│   └── panels/  PanelsScreen 1741（单函数）/ TimerCells 481 / SequenceCell 474 / PanelDialogs 458 …
+├── domain/                              2,596   PanelRunner 581 / StepSequenceEngine 381 /
+│                                                DialFractions / OverlayPolicy / KeepAlive / ArchiveRules …
+├── service/                             1,907   3 个前台服务 + KeepAlive + 2 Receiver + 自绘 View
+│                                                + ForegroundServiceSupport（本轮新增）
+├── data/                                1,194   Room 实体 + DAO + 全部迁移（version 11）
+├── llm/                                 1,149   HttpURLConnection 客户端 + 路由 + 提示词 + JSON 解析
+├── io/                                    704   BackupFormat（DTO/ref）+ BackupManager（SAF）
+├── settings/SettingsRepo.kt               485   DataStore，23 个设置项
+├── alarm/                                 461   振动 / 闪屏 / 手电筒 / 耳机声
+└── panels/PanelState.kt                   318   **已接线**（原报告说是死代码，现已修）
 ```
+
+测试：`app/src/test` **25 个文件 / 290 个 `@Test` / 4,478 行**。
 
 ### 1.2 实际依赖图
 
