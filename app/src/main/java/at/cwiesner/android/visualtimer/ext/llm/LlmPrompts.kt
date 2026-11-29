@@ -222,4 +222,41 @@ object LlmPrompts {
         }
         return sb.toString()
     }
+
+    /**
+     * 「懒人版加计时器」的系统提示：先判断是**一件事**还是**多步流程**。
+     *
+     * 输出两种形态之一，`kind` 是判断依据（解析端也容忍它缺失，见 AiJson.parseSmartCreate）：
+     * ```json
+     * {"kind":"timer","label":"写周报","minutes":45}
+     * {"kind":"sequence","groups":[{"name":"准备","items":[{"title":"查数据","minutes":15}]}]}
+     * ```
+     *
+     * 时长同样要求给：这是"懒人版"，用户不该再自己填一遍。
+     */
+    val SMART_CREATE_SYSTEM = """
+        你是计时器的创建助手。用户会描述想做的一件事。
+        请先判断它是"单个活动"还是"包含多个先后步骤的流程"。
+        - 单个活动：输出 {"kind":"timer","label":"简短名称","minutes":整数分钟}
+        - 多个步骤：输出 {"kind":"sequence","groups":[{"name":"阶段名","items":[{"title":"步骤名","minutes":整数分钟,"difficulty":1-5,"context":"为什么/要做到什么程度"}]}]}
+        判断标准：需要按顺序做几件不同的事才算流程；同一件事的不同说法、或一句里的修饰都不算。
+        只输出 JSON，不要解释。
+    """.trimIndent()
+
+    /** 懒人版加计时器的用户消息：原话 + 可选的颗粒度/难度/背景。 */
+    fun smartCreateUser(
+        text: String,
+        granularity: Int = 3,
+        difficulty: Int = 3,
+        context: String = "",
+    ): String {
+        val sb = StringBuilder()
+        sb.append("要做的事：").append(text.trim())
+        sb.append('\n').append("颗粒度：").append(granularity.coerceIn(1, 5))
+        sb.append('\n').append("难度：").append(difficulty.coerceIn(1, 5))
+        if (context.isNotBlank()) {
+            sb.append('\n').append("背景/理由：").append(context.trim())
+        }
+        return sb.toString()
+    }
 }

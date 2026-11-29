@@ -95,6 +95,32 @@ class AiFeatures(
     }
 
     /**
+     * 「懒人版加计时器」：一句话 → 单个计时器 或 多步序列。
+     *
+     * 由模型判断形态；解析容错见 [AiJson.parseSmartCreate]。
+     */
+    suspend fun smartCreate(
+        text: String,
+        granularity: Int = 3,
+        difficulty: Int = 3,
+        context: String = "",
+    ): AiResult<SmartCreatePlan> {
+        if (text.isBlank()) return AiResult.Failed("先描述要做的事")
+        val cfg = config()
+        val raw = router.completeJson(
+            cfg,
+            LlmPrompts.SMART_CREATE_SYSTEM,
+            LlmPrompts.smartCreateUser(text, granularity, difficulty, context),
+        )
+        return when (raw) {
+            is AiResult.Failed -> raw
+            is AiResult.Ok -> AiJson.parseSmartCreate(raw.value)
+                ?.let { AiResult.Ok(it) }
+                ?: AiResult.Failed("模型返回的格式看不懂（可能不是 JSON），请重试")
+        }
+    }
+
+    /**
      * Estimator：单个活动 → 分钟数。
      *
      * @param difficulty 1–5，可空；与 [estimateList] 一致，难度会影响余量

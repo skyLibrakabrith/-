@@ -78,6 +78,17 @@ internal class PanelsScaffoldUi(
 
     /** 请求删除一条序列（内部会按设置决定先确认还是直接删）。 */
     val requestDeleteSequence: (StepSequence) -> Unit,
+
+    /** AI 懒人版对话框的开关（打开时 FAB 要隐藏）。 */
+    val showSmartCreate: MutableState<Boolean>,
+
+    /**
+     * FAB 点击：**由 `PanelsScreen` 决定**走哪条路。
+     *
+     * 判断需要 AI 模式（AI 关闭时必须退回手动对话框，否则关掉 AI 的用户无法加计时器），
+     * 而 AI 模式属于设置层，不应该让外壳自己去读。
+     */
+    val onFabClick: () -> Unit,
     val showNewPanel: MutableState<Boolean>,
     val showPanelEditor: MutableState<Boolean>,
     val editingGroupId: MutableState<Long?>,
@@ -107,6 +118,8 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
     val archiveAndEndTimer = ui.archiveAndEndTimer
     val confirmDelete = ui.confirmDelete
     val requestDeleteSequence = ui.requestDeleteSequence
+    val showSmartCreate = ui.showSmartCreate
+    val onFabClick = ui.onFabClick
 
     // ---- 只读快照：与 PanelsScreen 里同名同源，主体代码无需改动 ----
     val app = state.app
@@ -235,9 +248,10 @@ internal fun PanelsScaffold(ui: PanelsScaffoldUi) {
             val anyDialogOpen = showPanelEditor || showPanelManager || showNewTimer ||
                 pendingDeadline != null || editingTimerId != null ||
                 editingGroupId != null || editingSequenceId != null ||
-                focusSequenceId != null || focusTimerId != null
+                focusSequenceId != null || focusTimerId != null ||
+                showSmartCreate.value
             if (!anyDialogOpen) ExtendedFloatingActionButton(
-                onClick = { if (panels.isEmpty()) showNewPanel = true else showNewTimer = true },
+                onClick = onFabClick,
                 containerColor = ExtColors.Primary,
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text(if (panels.isEmpty()) "新建面板" else "加计时器") },

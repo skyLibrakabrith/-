@@ -264,4 +264,50 @@ object AiJson {
     }
 
     private fun clampMinutes(m: Int): Int = m.coerceIn(MIN_MINUTES, MAX_MINUTES)
+
+    /**
+     * 解析「懒人版加计时器」的判断结果。
+     *
+     * 容忍三种模型行为（实测都会出现）：
+     * 1. 给了正确的 `kind`
+     * 2. 没给 `kind`，但给了 `groups`（当成序列）
+     * 3. 没给 `kind`，但给了 `label` + 时长（当成单个计时器）
+     *
+     * 单个计时器**必须**有分钟数：没有就是 null（由调用方转成失败让用户重试），
+     * 不能编一个默认值出来 —— 那样"懒人版"会凭空给出错误时长。
+     */
+    fun parseSmartCreate(raw: String): SmartCreatePlan? {
+        val body = extractJsonObject(raw) ?: return null
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return null
+
+        val kind = obj["kind"]?.jsonPrimitive?.contentOrNull
+            ?: obj["type"]?.jsonPrimitive?.contentOrNull
+            ?: obj["mode"]?.jsonPrimitive?.contentOrNull
+
+        val wantsSequence = when (kind?.trim()?.lowercase()) {
+            "sequence", "steps", "flow", "list", "序列" -> true
+            "timer", "single", "countdown", "计时器" -> false
+            else -> null
+        }
+
+        // 明确说是单个计时器 → 只走 timer 分支（即使同时给了 groups 也尊重 kind）
+        if (wantsSequence == false) return parseSingleTimer(obj)
+        // 明确说是序列，或没表态但带了 groups → 序列
+        if (wantsSequence == true || obj["groups"] != null || obj["categories"] != null) {
+            val groups = parseGroups(raw)
+            if (!groups.isNullOrEmpty()) return SmartCreatePlan.Sequence(groups)
+            // 声称是序列却解析不出组：退回看它是不是其实是个单活动
+            if (wantsSequence == true) return null
+        }
+        return parseSingleTimer(obj)
+    }
+
+    /** 从已解析的对象里取「单个计时器」；缺标签或缺分钟数返回 null。 */
+    private fun parseSingleTimer(obj: JsonObject): SmartCreatePlan? {
+        val label = pickString(obj, TITLE_KEYS)?.trim().orEmpty()
+        val minutes = findMinutes(obj) ?: return null
+        if (label.isEmpty()) return null
+        return SmartCreatePlan.SingleTimer(label = label, minutes = minutes)
+    }
 }

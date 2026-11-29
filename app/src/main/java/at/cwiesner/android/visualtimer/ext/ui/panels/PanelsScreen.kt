@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.llm.SmartCreatePlan
 import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
 import at.cwiesner.android.visualtimer.ext.domain.shouldConfirmDelete
 import at.cwiesner.android.visualtimer.ext.domain.ConfirmTarget
@@ -102,6 +103,15 @@ fun PanelsScreen(
 
     /** 待确认的一次删除。关闭确认框 = 放弃。 */
     var pendingConfirm by remember { mutableStateOf<PendingConfirm?>(null) }
+
+    /**
+     * AI 懒人版「加计时器」对话框。
+     *
+     * AI 关闭时**不走这里**（见 onFabClick）：否则关掉 AI 的用户会点开一个必然失败的对话框。
+     */
+    val showSmartCreateState = remember { mutableStateOf(false) }
+    var showSmartCreate by showSmartCreateState
+    val aiMode by app.settings.aiMode.collectAsState(initial = at.cwiesner.android.visualtimer.ext.settings.AiMode.Off)
 
     fun guardedDelete(target: ConfirmTarget, title: String, text: String, action: () -> Unit) {
         if (shouldConfirmDelete(confirmBeforeDelete, target, confirmTargets)) {
@@ -505,6 +515,39 @@ fun PanelsScreen(
         return
     }
 
+    // AI 懒人版加计时器：模型判断「一件事」还是「多步流程」
+    if (showSmartCreate) {
+        AiSmartCreateDialog(
+            panelId = currentPanel?.id,
+            onDismiss = { showSmartCreate = false },
+            onPlan = { plan ->
+                showSmartCreate = false
+                val pid = currentPanel?.id
+                if (pid == null) {
+                    toast("先选一个面板")
+                } else {
+                    when (plan) {
+                        is SmartCreatePlan.SingleTimer -> scope.launch {
+                            createCountdownTimer(
+                                db = db,
+                                panelId = pid,
+                                label = plan.label,
+                                durationMillis = plan.minutes * 60_000L,
+                                alertProfileId = null,
+                                toast = { msg -> toast(msg) },
+                            )
+                        }
+                        // 多步流程：交给现有的「排序 → 估时 → 建序列」流程
+                        is SmartCreatePlan.Sequence -> {
+                            compileGroups = plan.groups
+                            compilePanelId = pid
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     // 删除前的统一确认框（设置里可关，见 guardedDelete）
     pendingConfirm?.let { pc ->
         ConfirmDeleteDialog(
@@ -527,6 +570,17 @@ fun PanelsScreen(
             archiveAndEndTimer = { t -> archiveAndEndTimer(t) },
             confirmDelete = { target, title, text, action ->
                 guardedDelete(target, title, text, action)
+            },
+            showSmartCreate = showSmartCreateState,
+            onFabClick = {
+                when {
+                    panels.isEmpty() -> showNewPanel = true
+                    // AI 开着：懒人版（一句话 → 单个或序列）
+                    aiMode != at.cwiesner.android.visualtimer.ext.settings.AiMode.Off ->
+                        showSmartCreate = true
+                    // AI 关着：退回手动对话框，否则这类用户完全没法加计时器
+                    else -> showNewTimer = true
+                }
             },
             requestDeleteSequence = { seq ->
                 guardedDelete(

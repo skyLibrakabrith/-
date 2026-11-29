@@ -71,3 +71,18 @@ data class EstimateItem(
     val difficulty: Int? = null,
     val context: String? = null,
 )
+
+/**
+ * 「AI 懒人版加计时器」的判断结果。
+ *
+ * 用户只输入一句话，由模型决定这是**一件事**还是**一条多步流程**：
+ * - [SingleTimer]：直接建一个倒计时（时长由模型估）
+ * - [Sequence]：走现有的「排序 → 估时 → 建序列」流程（复用 CompileReviewDialog）
+ *
+ * 为什么不让用户先选：「新建计时器还是新建序列」本身就是用户要学的概念；
+ * 让模型先判断，用户只需要描述想干什么。
+ */
+sealed interface SmartCreatePlan {
+    data class SingleTimer(val label: String, val minutes: Int) : SmartCreatePlan
+    data class Sequence(val groups: List<TodoGroup>) : SmartCreatePlan
+}
