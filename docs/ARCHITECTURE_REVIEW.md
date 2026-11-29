@@ -89,6 +89,47 @@
 | `21edf2b` | 首页快速创建的 DDL 补 `locked`（§2.15） |
 | `696284c` | `PanelState` 移到 `ui/panels`，消除 `panels`↔`ui` 循环依赖（§2.20） |
 
+### 0.5 `PanelsScreen` 为什么不能"按注释机械拆分"（2026-11-29 实测）
+
+原计划是「按文件里已有的分区注释拆成 5 个文件」。**这个前提不成立**，理由有三：
+
+**1. 一个文件就是一个函数**
+`PanelsScreen.kt` 1721 行里，全部代码都在 `@Composable fun PanelsScreen(` 一个函数体内
+（外加末尾一个 `private data class PendingDeadline`）。分区是函数体内的注释，
+**不是独立函数**，所以不存在"把函数搬走"这种机械操作。
+
+**2. 那几个对话框早就是共享组件**
+`ConfirmDeleteDialog` / `AlertProfilePickerDialog` / `TimerEditDialog` /
+`DeadlineLeadTimeDialog` 分别定义在 `ui/common/ConfirmDeleteDialog.kt`、
+`PanelDialogs.kt`、`DeadlineLeadTimeDialog.kt`，`SequencesScreen` / `HomeScreen`
+也在用。它们**不是** PanelsScreen 内部的重复代码。
+
+（曾经试过让子代理"把它们复制到新文件并改名"，结果是**制造重复**，已回退。）
+
+**3. 真正的障碍：局部变量数量**
+实测两个最大区块引用的局部变量：
+
+| 区块 | 行数 | 用到的局部变量 |
+|---|---|---|
+| `Scaffold(...)` 主体 | **534** | **48 个** |
+| 对话框区（约 20 个 `if (xxx != null)`）| **692** | **40 个** |
+
+整个函数声明了 **69 个**局部 `val`/`var`（状态、派生表、回调）。
+
+要"行为保持"地抽成独立 Composable，只有两条路：
+
+- **A. 显式传参**：每个新函数 40–48 个参数 + 十几个回调 —— 可读性反而更差，
+  且极易在复制过程中漏参/错序（编译器能查漏，但查不了"传错哪一个"）。
+- **B. 引入状态容器**：仿照现有 `PanelState`，做一个 `PanelsUiState`
+  （持有这些 UI 状态与回调），拆出来的函数只收 `1 个 state 参数`。
+  这是**正确的做法**，但它是一次真正的状态迁移（69 个 local → 类属性），
+  需要逐个确认重组语义没变，属于独立的较大改动。
+
+**结论**：这不是"机械拆分"，而是一次架构改动，需要单独排期。
+已完成的两步是安全的部分：
+① 业务逻辑移出（`PanelsActions.kt`，`1741 → 1718` 行）；
+② `PanelState` 从 `ext/panels/` 移入 `ui/panels/`（见 §2.20）。
+
 ---
 
 ## 1. 现状架构图（实际依赖方向，不是 README 里的愿景）

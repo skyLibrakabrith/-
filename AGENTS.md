@@ -295,7 +295,7 @@ adb shell dumpsys notification --noredact | grep visualtimer  # 通知
 | 1 | `fallbackToDestructiveMigrationOnDowngrade()` 会在**降级安装**时静默删库，且不抛异常 —— 上层那段提示接不住它 | `AppDatabase.kt:329` |
 | 2 | 拖拽排序**不支持边缘自动滚动**（格子超出屏幕后拖不到远处） | `DraggableGrid` |
 | 3 | 单击要等双击窗口（约 300ms）才响应；本版 Compose 的 `combinedClickable` **没有** `doubleClickTimeoutMillis` / `hasDoubleClick` 参数 | 手势 |
-| 4 | `PanelsScreen` 仍是 **1467 行**巨型 Composable（订阅已全部搬进 `PanelState`，剩下的都是界面与副作用；后续可按分区继续拆文件） | `ui/panels/PanelsScreen.kt` |
+| 4 | `PanelsScreen` 仍是 **1721 行单函数**。**不能"按注释机械拆分"**：整个文件是一个 Composable，两个最大区块分别引用 **48 / 40 个局部变量**（全函数共 69 个）。要拆必须先做状态容器（仿 `PanelState` 的 `PanelsUiState`），属独立架构改动。详见 `docs/ARCHITECTURE_REVIEW.md` §0.5 | `ui/panels/PanelsScreen.kt` |
 
 > 曾列在这里的「`tools/unused2.js` 的 `> 1` 漏报」**已经修好了**：
 > 实际检查逻辑是 `if (!unused.length) continue`（不管几个都报），
