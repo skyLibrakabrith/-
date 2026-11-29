@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -309,7 +310,10 @@ class TimerOverlayService : Service() {
     }
 
     private fun removeOverlay() {
-        rootView?.let { v -> runCatching { windowManager.removeView(v) } }
+        rootView?.let { v ->
+            runCatching { windowManager.removeView(v) }
+                .onFailure { Log.w(TAG, "移除悬浮窗失败", it) }
+        }
         rootView = null
         container = null
     }
@@ -320,10 +324,15 @@ class TimerOverlayService : Service() {
         if (updateThread?.isAlive == true) return
         updateThread = Thread {
             while (runningFlag) {
-                val list = app?.panelRunner?.snapshot()?.filter { it.running || it.expired } ?: emptyList()
+                val list = app?.panelRunner?.snapshot()
+                    ?.let { at.cwiesner.android.visualtimer.ext.domain.overlayTimersOf(it) }
+                    ?: emptyList()
                 try {
                     mainHandlerUpdate(list)
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    // 别静默吞：这里抛异常的表现是「悬浮窗内容不再刷新」，
+                    // 没有日志时完全看不出原因（之前正是这样掩盖了僵尸圆盘的问题）。
+                    Log.w(TAG, "刷新悬浮窗失败", e)
                 }
                 try {
                     Thread.sleep(500)
@@ -349,6 +358,10 @@ class TimerOverlayService : Service() {
 
             if (list.isEmpty()) {
                 box.removeAllViews()
+                // tag 必须归零：它记录的是「已建了几个表盘」。
+                // 不归零的话，空态之后再来 1 个计时器时会误判结构可复用，
+                // 从而对着这个 TextView 做增量更新（cast 失败 → 界面卡在"暂无"）。
+                box.tag = 0
                 box.addView(
                     TextView(this).apply {
                         text = "暂无运行中的计时器"
@@ -359,14 +372,21 @@ class TimerOverlayService : Service() {
                 return@post
             }
 
-            val shown = list.take(6)
+            // 上限 6 在 overlayTimersOf 里已裁过，这里直接用
+            val shown = list
             val dialSize = (58 * dp).toInt()
             val gap = (8 * dp).toInt()
             val perRow = 3
             val rows = (shown.size + perRow - 1) / perRow
 
             // 结构不变时只更新数值，避免每次重绘都重建视图树
-            if (box.childCount == rows && box.tag == shown.size) {
+            if (at.cwiesner.android.visualtimer.ext.domain.shouldReuseOverlayStructure(
+                    tag = box.tag,
+                    childCount = box.childCount,
+                    rows = rows,
+                    shownSize = shown.size,
+                )
+            ) {
                 var idx = 0
                 for (r in 0 until rows) {
                     val row = box.getChildAt(r) as? LinearLayout ?: continue
@@ -474,6 +494,7 @@ class TimerOverlayService : Service() {
     }
 
     companion object {
+        private const val TAG = "TimerOverlay"
         private const val CHANNEL_ID = "timer_overlay"
         private const val NOTIFICATION_ID = 2002
         const val ACTION_STOP = "at.cwiesner.android.visualtimer.ext.STOP_OVERLAY"
