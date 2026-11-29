@@ -732,7 +732,7 @@ fun PanelsScreen(
                 // 整块内容被这个空状态挡掉 —— 用户看到"这个面板还没有计时器"，
                 // 但他的序列明明还在，也点不进去（双击打不开的观感来源之一）。
                 timers.isEmpty() && panelSequences.isEmpty() && groups.isEmpty() ->
-                    EmptyHint("这个面板还没有内容，点右下角添加")
+                    EmptyHint("还没有计时器")
 
                 listMode -> TimerList(
                     timers = timers,
@@ -1078,13 +1078,13 @@ fun PanelsScreen(
         onDismiss = { showNewPanel = false },
         onCreate = { name ->
             scope.launch {
-                val panelId = db.panelDao().upsert(Panel(name = name, sortOrder = panels.size))
-                val timerId = db.timerDao().upsert(
-                    TimerItem(label = "5 分钟", durationMillis = 300_000L),
-                )
-                db.panelDao().upsertRefs(
-                    listOf(PanelTimerRef(panelId = panelId, timerId = timerId, order = 0)),
-                )
+                // 只建面板，不塞示例计时器。
+                //
+                // 原来这里会顺手建一个「5 分钟」的计时器当示范，但这条路径
+                // 只在面板数为 0 时可到达（见 FAB 的 onClick），用户几乎碰不到；
+                // 而且"还没动手就有了别人给的计时器"本身就容易被当成脏数据。
+                // 现在新面板是干净的，由空态提示引导用户自己添加。
+                db.panelDao().upsert(Panel(name = name, sortOrder = panels.size))
                 state.setSelectedPanel(panels.size)
                 toast("面板「$name」已创建")
             }
