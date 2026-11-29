@@ -39,21 +39,21 @@
 | 2.3 | 通知点了不停提醒 | ✅ 已修 | 文案原写「点击停止提醒」但实际只打开 App → 改为「点击回到应用处理」（`b1dc5c8`）。真正的"点通知即停"需加 `ACTION_DISMISS` 广播，属独立功能 |
 | 2.4 | 改名会清掉运行时 | ✅ 已修 | 改名只调 `updateLabel`；时长变更走 `replaceTotal` 并保留 `running`（`PanelsScreen:1528-1558`，代码里有完整注释） |
 | 2.5 | 「已过期」3 个判据给出相反结论 | ✅ 已修 | 判据收敛到 `PanelRunner.expired` / `isOverdue`，其余全走 `isOverdue` |
-| 2.6 | 列表删除文案说"已删除"但只解除关联 | ⚠️ 仍存在 | `PanelsScreen:815` 有注释承认，文案未改 |
-| 2.7 | 「组」功能入口不可达 | 未复核 | `GroupEditorDialog` 在 `PanelsScreen:1067` |
+| 2.6 | 列表删除文案说"已删除"但只解除关联 | ✅ 已修 | 现在走 `deleteTimerRows` **真删**（级联清 ref / 组成员 / 提醒档 / 归档），代码里有完整注释 |
+| 2.7 | 「组」功能入口不可达 | ⚠️ 可达但较深 | 点/长按组条目 → `editingGroupId`（`PanelsScreen:892,901`）；创建入口在**面板编辑器内**（`onCreateGroup`）。不是死代码，但普通用户不容易找到 |
 | 2.8 | 时长上限三套口径 | ✅ 已修 | 实为 `maxMinutes = 60` **在 5 个文件各写一遍** → 抽成 `domain.DIAL_MAX_DRAG_MINUTES`（`2064555`） |
-| 2.9 | 阈值色阶漂移 | 未复核 | — |
+| 2.9 | 阈值色阶漂移 | ✅ 正确 | `thresholdMinutes` 与 `thresholdColors` 由**同一** `thresholds` 同序生成（`PanelState:119`），索引天然对齐；`paletteIndex` 有 `coerceIn`。配合 `9a24945` 的取档修复已正确 |
 | 2.10 | 时长/时刻格式化 6 个实现 | ✅ 已修 | 收敛为 `DeadlineCalculator.formatRemaining` 一个 |
 | 2.11 | 阈值模式下暂停仍变色 | ✅ 已修 | 删掉 `colorForRemaining` 里的 `if (!running) return Primary`；`colorForRemaining` 现在**不接收 `running`**（`9a24945`）。顺带发现并修了「只有最大阈值生效」的取档 bug |
 | 2.12 | 序列暂停引擎有实现、UI 没入口 | ✅ 已修 | 全屏页有「暂停/继续」；且暂停现在会归档（`SequenceSessionArchiver`） |
 | 2.13 | 三个设置项存得有、读得没有 | ✅ 已修 | 23 个设置项里仅 `ready`（内部标志）无外部引用 |
 | 2.14 | 改提醒配置后运行中的计时器仍用旧配置 | ✅ 已修 | 两处入口只写库不同步运行时 → 新增 `PanelRunner.updateAlertProfile` 并在「提醒类型」按钮与编辑对话框两处调用（`4c4f375`） |
-| 2.15 | 两条创建路径字段规则不同 | 未复核 | — |
+| 2.15 | 两条创建路径字段规则不同 | ✅ 已修 | 首页 `createTimer` 漏了 `locked` → 首页快速创建的 DDL 变成可编辑；补 `locked = kind == TimerKind.Deadline`（`21edf2b`） |
 | 2.16 | `locked` 回填在写回路径被抹掉 | ⚠️ 部分 | `PanelsScreen:1548` 有 `keepDeadline && editingTimer.locked` 保护，仍需实测 |
 | 2.17 | `timeoutAutoAdvance` 是死字段 | 🔕 保留 | 确认无任何代码读它驱动行为。产品决定是「超时后必须用户点击」，所以**不该实现**；字段留着只为备份 schema 兼容，KDoc 已写明（`9a24945`） |
 | 2.18 | 删除父删子留、孤儿行 | 🔕 已缓解 | 刻意**不用** FK 级联（避免误伤历史/快照），改为启动时 `deleteOrphanSteps()`（`ExtApplication:407`）+ 快照/暂停区间 `deleteOrphans()` 清理。设计选择，不是遗漏 |
 | 2.19 | Room 迁移链 / 降级清库风险 | ⚠️ 仍存在 | `fallbackToDestructiveMigrationOnDowngrade` 保留（见 AGENTS.md 已知问题 #1） |
-| 2.20 | 跨层循环依赖 `panels/` ↔ `ui/` | ⚠️ 仍存在 | `panels/PanelState.kt` 在 `panels/` 包但被 `ui/panels` 使用 |
+| 2.20 | 跨层循环依赖 `panels/` ↔ `ui/` | ✅ 已修 | `panels/PanelState.kt` → `ui/panels/PanelState.kt`（它只被 `PanelsScreen` 用），`panels/` 目录清空，依赖变单向（`696284c`） |
 | 2.21 | 运行时在进程重启后全部丢失 | 🔕 部分接受 | 快照恢复会还原剩余时间但一律 `running=false`（**刻意设计**，见 `ExtApplication:786`） |
 | 2.22 | 静默吞异常没落实 | ✅ 已修（service/alarm） | 该两层「无日志且无理由」的 `runCatching` 已清零；其余层分类处理见提交 `bc62b0c` |
 | 2.23 | 文档与代码漂移 | ✅ 本节 | 本表即为修复 |
@@ -66,9 +66,9 @@
 | 3.2 | 4 个前台服务各实现一遍同样东西 | ✅ 已修：抽出 `service/ForegroundServiceSupport.kt`，四份 → 一份（提交 `ed00fb1`） |
 | 3.3 | `ui/` 直调 DAO；`PanelsScreen` 单函数巨型 | ⚠️ 部分：`PanelState` 已接线成为唯一数据源，但 `PanelsScreen` 仍是巨型单函数 |
 | 3.4 | `PanelState` 是死代码 | ✅ 已修：`PanelsScreen:123` 使用 `rememberPanelState()` |
-| 3.5 | 职责错位的类 | 未复核 |
-| 3.6 | `domain/` 被 UI 打穿 | 未复核 |
-| 3.7 | 备份存两份面板顺序、只读一份 | 未复核 |
+| 3.5 | 职责错位的类 | 未复核（原报告未逐个点名，无法机械对照） |
+| 3.6 | `domain/` 被 UI 打穿 | ✅ 已修：`domain/` 对 `ui/` 的 import **为 0**（实测） |
+| 3.7 | 备份存两份面板顺序、只读一份 | ⚠️ 仍存在（冗余但当前一致）：导出同时写 `PanelDto.timerRefs` 的**列表顺序**与 `PanelTimerRefDto.order`；导入走 `timerRefs` 列表（`BackupManager:231`）。两者不一致时会静默用列表顺序。改动涉及备份 schema，暂不动 |
 
 ### 0.4 本轮（2026-11-29）新增的修复
 
@@ -86,6 +86,8 @@
 | `2064555` | 表盘拖拽量程抽成 `DIAL_MAX_DRAG_MINUTES`（§2.8） |
 | `e081691` | `resolve.js` 漏索引顶层 `const val` 导致误报 BROKEN（工具修复） |
 | `4c4f375` | 改提醒配置同步运行时（§2.14） |
+| `21edf2b` | 首页快速创建的 DDL 补 `locked`（§2.15） |
+| `696284c` | `PanelState` 移到 `ui/panels`，消除 `panels`↔`ui` 循环依赖（§2.20） |
 
 ---
 

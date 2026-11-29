@@ -107,8 +107,11 @@ app/src/main/java/at/cwiesner/android/visualtimer/ext/
 ├── service/              悬浮窗、告警悬浮窗、前台服务、开机恢复
 ├── io/                   导入导出（BackupFormat 定义 schema）
 ├── settings/SettingsRepo.kt  DataStore 设置项
-├── panels/PanelState.kt  **面板页的唯一数据源**：DAO 订阅 / 设置订阅 / 派生表 / 排序落库都在这里，PanelsScreen 只渲染
 └── ui/                   界面（panels/sequences/wheel/alerts/settings/home/duration/theme）
+    └── panels/PanelState.kt  **面板页的唯一数据源**：DAO 订阅 / 设置订阅 / 派生表 /
+                              排序落库都在这里，PanelsScreen 只渲染。
+                              （2026-11-29 从 `ext/panels/` 移来 —— 原来下层
+                              `panels/` 反向依赖 `ui/`，是 §2.20 的循环依赖）
 ```
 
 规模：**122 个 Kotlin 文件 / 28,799 行**（97 个 main / 24,321 行 + 25 个 test / 4,478 行）。
