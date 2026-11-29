@@ -1487,6 +1487,8 @@ fun PanelsScreen(
             onSelect = { pid ->
                 scope.launch {
                     db.timerDao().upsert(alertPickerTimer.copy(alertProfileId = pid))
+                    // 运行中的这一次也要换配置，否则到点仍按旧配置响
+                    runner.updateAlertProfile(alertPickerTimer.id, pid)
                     val name = alertProfiles.firstOrNull { it.id == pid }?.name ?: "默认"
                     toast("提醒已设为：" + name)
                 }
@@ -1556,6 +1558,8 @@ fun PanelsScreen(
                             runner.markLeadsBaseline(editingTimer.id, duration)
                         }
                         runner.updateLabel(editingTimer.id, label.ifBlank { null })
+                        // 提醒配置也可能在这里被改（对话框里有选择器）
+                        runner.updateAlertProfile(editingTimer.id, alertProfileId)
                     }
                     toast("已保存：" + label.ifBlank { "未命名" })
                 }

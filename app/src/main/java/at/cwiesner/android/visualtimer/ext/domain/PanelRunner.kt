@@ -623,6 +623,22 @@ class PanelRunner(private val scope: CoroutineScope) {
     }
 
     /**
+     * 改提醒配置：只更新运行时里缓存的 [TimerRuntime.alertProfileId]。
+     *
+     * 为什么需要：到点时的振动/闪烁/声音是按**运行时里的** `alertProfileId`
+     * 去查 `AlertProfile` 的（见 `ExtApplication` 的 alerting 处理）。
+     * 用户在计时过程中换了提醒类型，如果只写数据库，正在跑的这一次
+     * 到点仍会用**旧配置**响 —— 用户改完发现没变，会以为选择没保存。
+     *
+     * 运行时不存在时直接返回（下次 start 会从库里取新值）。
+     */
+    fun updateAlertProfile(timerId: Long, alertProfileId: Long?) {
+        val r = _runtimes.value[timerId] ?: return
+        if (r.alertProfileId == alertProfileId) return
+        _runtimes.value = _runtimes.value + (timerId to r.copy(alertProfileId = alertProfileId))
+    }
+
+    /**
      * 时长被用户改了：作废现有的「到点」结论与已触发的提前提醒，保留运行状态。
      *
      * 为什么不能简单 `clear()`（原来列表编辑就是这么干的）：
