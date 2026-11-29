@@ -1123,10 +1123,16 @@ class ExtApplication : Application() {
         }
         val overdue = rt.overdueMillis
         val title = rt.label ?: "计时结束"
+        // 文案必须与实际行为一致：点击这条通知只是**打开 App**，
+        // 提醒（震动/闪烁）仍然继续，要到应用里处理才停。
+        //
+        // 原来写的是「点击停止提醒」—— 用户点了发现震动还在，以为 App 坏了。
+        // 真要支持"点通知就停"，得加一个 ACTION_DISMISS 的广播 + acknowledge
+        // 链路，那是独立功能，不在这轮范围内。
         val text = if (overdue > 0L) {
-            "已超时 " + DeadlineCalculator.formatRemaining(overdue) + "（点击停止提醒）"
+            "已超时 " + DeadlineCalculator.formatRemaining(overdue) + "（点击回到应用处理）"
         } else {
-            "时间到（点击停止提醒）"
+            "时间到（点击回到应用处理）"
         }
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setContentTitle(title)
