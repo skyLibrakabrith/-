@@ -216,7 +216,15 @@ private fun MainScaffold(onPreviewFlash: () -> Unit = {}) {
             restore = { mutableStateOf(it) },
         ),
     ) { mutableStateOf(false) }
-    var alertsShowsSound by rememberSaveable { mutableStateOf(false) }
+    // 警报页「振动/铃声」视图，与面板页的 listMode 同款：状态由导航层持有，
+    // 页面只负责渲染与响应信号 —— 否则图标（这里画）和视图（页面画）会不同步。
+    val alertsSoundModeState = rememberSaveable(
+        saver = androidx.compose.runtime.saveable.Saver(
+            save = { it.value },
+            restore = { mutableStateOf(it) },
+        ),
+    ) { mutableStateOf(false) }
+    val alertsShowsSound = alertsSoundModeState.value
     val dests = Dest.entries
 
     Scaffold(
@@ -328,7 +336,7 @@ private fun MainScaffold(onPreviewFlash: () -> Unit = {}) {
                     Dest.Alerts -> AlertsScreen(
                         onPreviewFlash = onPreviewFlash,
                         toggleModeSignal = alertsModeToggleTick,
-                        onModeChanged = { showsSound -> alertsShowsSound = showsSound },
+                        soundModeState = alertsSoundModeState,
                     )
                     Dest.Settings -> SettingsScreen()
                 }

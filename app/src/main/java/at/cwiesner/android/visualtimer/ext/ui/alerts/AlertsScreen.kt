@@ -20,6 +20,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import at.cwiesner.android.visualtimer.ext.domain.shouldHandleToggle
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,18 +63,31 @@ fun AlertsScreen(
     onPreviewFlash: () -> Unit = {},
     /** 每次自增表示底边栏「警报」被再次点击，要求切换振动/铃声。 */
     toggleModeSignal: Int = 0,
-    /** 视图变化时回传，供底边栏图标同步。 */
+    /**
+     * 「铃声视图」开关，由导航层持有。
+     *
+     * 与面板页的 `panelListModeState` 同一套做法：视图状态放在页面里会在切标签时
+     * 被销毁重建，图标与视图也容易不同步（图标由导航层画）。
+     * 默认 `false` = **振动**，它是主提醒方式，铃声只在插耳机时才有。
+     */
+    soundModeState: MutableState<Boolean> = remember { mutableStateOf(false) },
+    /** 视图变化时回传，供底边栏图标同步（保留旧接口，内部已改为直接读 State）。 */
     onModeChanged: (Boolean) -> Unit = {},
 ) {
-    // 同 PanelsScreen：rememberSaveable，跨标签往返保持视图。
-    // 默认是**振动**——它是主提醒方式，铃声只在插耳机时才有。
-    var view by rememberSaveable { mutableStateOf(AlertsView.Vibration) }
+    // 记住「已经处理到哪一次信号」。
+    //
+    // ⚠️ 这里曾经是 `if (toggleModeSignal > 0) { 切换 }` —— 那句是错的：
+    // tick 由导航层 remember 持有，只要用户切过一次就**一直大于 0**，
+    // 于是每次从别的标签切回警报页、页面重建、LaunchedEffect 首次执行，
+    // 都会再切一次（用户报的「切一次换一次」）。判据见 `shouldHandleToggle`。
+    var lastHandledModeToggle by rememberSaveable { mutableIntStateOf(toggleModeSignal) }
     LaunchedEffect(toggleModeSignal) {
-        if (toggleModeSignal > 0) {
-            view = if (view == AlertsView.Vibration) AlertsView.Sound else AlertsView.Vibration
+        if (shouldHandleToggle(toggleModeSignal, lastHandledModeToggle)) {
+            lastHandledModeToggle = toggleModeSignal
+            soundModeState.value = !soundModeState.value
         }
     }
-    val showsSound = view == AlertsView.Sound
+    val showsSound = soundModeState.value
     LaunchedEffect(showsSound) { onModeChanged(showsSound) }
     val context = LocalContext.current
     val app = context.applicationContext as ExtApplication
@@ -87,7 +103,7 @@ fun AlertsScreen(
     }
     val settings = app.settings   // 共享 + 预热，避免切标签时先画默认值
 
-    if (view == AlertsView.Sound) {
+    if (showsSound) {
         SoundView(
             settings = settings,
             onPreviewFlash = onPreviewFlash,
