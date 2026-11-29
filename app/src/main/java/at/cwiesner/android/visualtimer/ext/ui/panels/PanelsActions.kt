@@ -1,6 +1,7 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
 import at.cwiesner.android.visualtimer.ext.data.AppDatabase
+import at.cwiesner.android.visualtimer.ext.data.AlertProfile
 import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
 import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
@@ -440,3 +441,26 @@ internal suspend fun commitNewDuration(
  */
 internal fun shouldResumeInsteadOfStart(current: TimerRuntime?): Boolean =
     current != null && !current.running
+
+/**
+ * 换提醒类型：**写库 + 同步运行时**。
+ *
+ * 只写库不够 —— 到点时的振动/闪烁/声音按**运行时里的** `alertProfileId`
+ * 去查 `AlertProfile`，不同步的话正在跑的这一次仍按旧配置响
+ * （用户改完发现没变，会以为选择没保存）。
+ *
+ * @return 用于 toast 的显示名（找不到配置时是「默认」）
+ */
+internal suspend fun setTimerAlertProfile(
+    db: AppDatabase,
+    runner: PanelRunner,
+    timer: TimerItem,
+    profileId: Long?,
+    profiles: List<AlertProfile>,
+    toast: (String) -> Unit,
+) {
+    db.timerDao().upsert(timer.copy(alertProfileId = profileId))
+    runner.updateAlertProfile(timer.id, profileId)
+    val name = profiles.firstOrNull { it.id == profileId }?.name ?: "默认"
+    toast("提醒已设为：" + name)
+}

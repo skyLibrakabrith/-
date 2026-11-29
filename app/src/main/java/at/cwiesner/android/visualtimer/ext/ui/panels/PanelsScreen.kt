@@ -56,7 +56,6 @@ import at.cwiesner.android.visualtimer.ext.ui.ExtColors
 import at.cwiesner.android.visualtimer.ext.ui.common.AiCompileDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.AiSplitDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewDialog
-import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceEditorScreen
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceFocusScreen
 import kotlinx.coroutines.CancellationException
@@ -1100,25 +1099,25 @@ fun PanelsScreen(
         )
     }
 
-    if (showNewPanel) {
-        PanelNameDialog(
-            onDismiss = { showNewPanel = false },
-            onConfirm = { name ->
-                showNewPanel = false
-                scope.launch {
-                    val panelId = db.panelDao().upsert(Panel(name = name, sortOrder = panels.size))
-                    val timerId = db.timerDao().upsert(
-                        TimerItem(label = "5 分钟", durationMillis = 300_000L),
-                    )
-                    db.panelDao().upsertRefs(
-                        listOf(PanelTimerRef(panelId = panelId, timerId = timerId, order = 0)),
-                    )
-                    state.setSelectedPanel(panels.size)
-                    toast("面板「$name」已创建")
-                }
-            },
-        )
-    }
+    NewPanelNameDialog(
+        visible = showNewPanel,
+        onDismiss = { showNewPanel = false },
+        onCreate = { name ->
+            scope.launch {
+                // 落库逻辑保持内联：抽成独立函数后真机上出现过「面板建了、示例计时器没建」
+                // 的现象（原因未定位），为不走样先按原样写在调用点。
+                val panelId = db.panelDao().upsert(Panel(name = name, sortOrder = panels.size))
+                val timerId = db.timerDao().upsert(
+                    TimerItem(label = "5 分钟", durationMillis = 300_000L),
+                )
+                db.panelDao().upsertRefs(
+                    listOf(PanelTimerRef(panelId = panelId, timerId = timerId, order = 0)),
+                )
+                state.setSelectedPanel(panels.size)
+                toast("面板「$name」已创建")
+            }
+        },
+    )
 
     if (showCompileDialog) {
         // Compiler：碎片念头 → **一个序列**（不是一堆散装计时器）。
@@ -1284,39 +1283,16 @@ fun PanelsScreen(
     // 为什么单独做一个只有输入框的对话框，而不是复用 PanelEditorDialog：
     // 用户只是想改个名字，不该被要求进到一个"增删计时器 / 管理组"的大面板里去。
     val renaming = renamingPanel
-    if (renaming != null) {
-        var newName by remember(renaming.id) { mutableStateOf(renaming.name) }
-        AlertDialog(
-            onDismissRequest = { renamingPanel = null },
-            title = { Text("重命名面板") },
-            text = {
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("名称") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = newName.trim()
-                        // 空名不接受：面板 Tab 上会变成一片空白，用户再也点不中它
-                        if (trimmed.isNotEmpty()) {
-                            scope.launch {
-                                runCatching { db.panelDao().upsert(renaming.copy(name = trimmed)) }
-                                toast("已重命名为「$trimmed」")
-                            }
-                        }
-                        renamingPanel = null
-                    },
-                ) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { renamingPanel = null }) { Text("取消") }
-            },
-        )
-    }
+    RenamePanelDialog(
+        panel = renaming,
+        onDismiss = { renamingPanel = null },
+        onRename = { panel, newName ->
+            scope.launch {
+                runCatching { db.panelDao().upsert(panel.copy(name = newName)) }
+                toast("已重命名为「$newName」")
+            }
+        },
+    )
 
     if (showPanelEditor && currentPanel != null) {
         PanelEditorDialog(
@@ -1406,35 +1382,33 @@ fun PanelsScreen(
 
     // ---- 序列删除确认（全屏序列视图的删除图标 / 面板编辑器里的删除触发）----
     val seqToDelete = sequenceDeleteTarget
-    if (seqToDelete != null) {
-        ConfirmDeleteDialog(
-            title = "删除序列",
-            text = "「" + seqToDelete.name + "」及其全部阶段会被永久删除，无法撤销。",
-            onDismiss = { sequenceDeleteTarget = null },
-            onConfirm = { deleteSequenceCascade(seqToDelete) },
-        )
-    }
+    SequenceDeleteConfirm(
+        sequence = seqToDelete,
+        onDismiss = { sequenceDeleteTarget = null },
+        onConfirm = { seq -> deleteSequenceCascade(seq) },
+    )
 
     // ---- 提醒类型（列表右侧按钮触发）----
     val alertPickerTimer = alertPickerTimerId?.let { id ->
         allTimers.firstOrNull { it.id == id }
     }
-    if (alertPickerTimer != null) {
-        AlertProfilePickerDialog(
-            profiles = alertProfiles,
-            selectedId = alertPickerTimer.alertProfileId,
-            onDismiss = { alertPickerTimerId = null },
-            onSelect = { pid ->
-                scope.launch {
-                    db.timerDao().upsert(alertPickerTimer.copy(alertProfileId = pid))
-                    // 运行中的这一次也要换配置，否则到点仍按旧配置响
-                    runner.updateAlertProfile(alertPickerTimer.id, pid)
-                    val name = alertProfiles.firstOrNull { it.id == pid }?.name ?: "默认"
-                    toast("提醒已设为：" + name)
-                }
-            },
-        )
-    }
+    TimerAlertPickerOverlay(
+        timer = alertPickerTimer,
+        profiles = alertProfiles,
+        onDismiss = { alertPickerTimerId = null },
+        onSelect = { timer, pid ->
+            scope.launch {
+                setTimerAlertProfile(
+                    db = db,
+                    runner = runner,
+                    timer = timer,
+                    profileId = pid,
+                    profiles = alertProfiles,
+                    toast = { msg -> toast(msg) },
+                )
+            }
+        },
+    )
 
     // ---- 编辑已有计时器（列表模式 / 长按卡片）----
     val editingTimer = editingTimerId?.let { id -> allTimers.firstOrNull { it.id == id } }

@@ -1,0 +1,134 @@
+package at.cwiesner.android.visualtimer.ext.ui.panels
+
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import at.cwiesner.android.visualtimer.ext.data.AlertProfile
+import at.cwiesner.android.visualtimer.ext.data.Panel
+import at.cwiesner.android.visualtimer.ext.data.StepSequence
+import at.cwiesner.android.visualtimer.ext.data.TimerItem
+import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
+
+/**
+ * 面板页上那些**独立小对话框**。
+ *
+ * ## 为什么能单独成文件
+ *
+ * `PanelsScreen` 是 1600 行单函数，但里面的对话框块其实是独立的。
+ * 逐块统计后可以确认：这些块各自只依赖 1～14 个局部变量
+ * （对比：整个 `Scaffold` 主体依赖 48 个）。所以它们能干净地搬出来。
+ *
+ * ## 约定
+ *
+ * 每个函数都接收**可空**的"目标值"，内部 null 直接返回。
+ * 这样调用点只需要一行，不必再写 `if (xxx != null) { ... }` 包一层 ——
+ * 包一层的话搬走没意义（少掉的行数又被 `if` 加回来）。
+ *
+ * 对话框只负责**界面与输入校验**；写库、toast 这类动作由调用方通过回调注入。
+ * 避免这里再依赖 `db` / `scope`，也让每个函数都能一眼看清副作用在哪。
+ */
+
+/**
+ * 「删除序列」确认框。
+ *
+ * 之所以要确认而不是像卡片那样画个垃圾桶：网格卡片上的长按已被**拖拽排序**占用，
+ * 卡片里也不该再叠点击层（会给 `DraggableGrid` 的手势留破口）。
+ */
+@Composable
+internal fun SequenceDeleteConfirm(
+    sequence: StepSequence?,
+    onDismiss: () -> Unit,
+    onConfirm: (StepSequence) -> Unit,
+) {
+    if (sequence == null) return
+    ConfirmDeleteDialog(
+        title = "删除序列",
+        text = "「" + sequence.name + "」及其全部阶段会被永久删除，无法撤销。",
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(sequence) },
+    )
+}
+
+/**
+ * 重命名面板（长按 TabRow 上的面板名触发）。
+ *
+ * 空名不接受：面板 Tab 上会变成一片空白，用户再也点不中它。
+ */
+@Composable
+internal fun RenamePanelDialog(
+    panel: Panel?,
+    onDismiss: () -> Unit,
+    onRename: (Panel, String) -> Unit,
+) {
+    if (panel == null) return
+    var text by remember(panel.id) { mutableStateOf(panel.name) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("重命名面板") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("名称") },
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val trimmed = text.trim()
+                    if (trimmed.isNotEmpty()) onRename(panel, trimmed)
+                    onDismiss()
+                },
+            ) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+/** 新建面板（只负责取名，建面板+示例计时器由调用方做）。 */
+@Composable
+internal fun NewPanelNameDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    if (!visible) return
+    PanelNameDialog(
+        onDismiss = onDismiss,
+        onConfirm = { name ->
+            onDismiss()
+            onCreate(name)
+        },
+    )
+}
+
+/**
+ * 列表右侧「提醒类型」选择框。
+ *
+ * 选中后必须**同时**写库与同步运行时 —— 只写库的话，正在跑的这一次到点
+ * 仍按旧配置响（见 `PanelsActions.setTimerAlertProfile`）。
+ */
+@Composable
+internal fun TimerAlertPickerOverlay(
+    timer: TimerItem?,
+    profiles: List<AlertProfile>,
+    onDismiss: () -> Unit,
+    onSelect: (TimerItem, Long?) -> Unit,
+) {
+    if (timer == null) return
+    AlertProfilePickerDialog(
+        profiles = profiles,
+        selectedId = timer.alertProfileId,
+        onDismiss = onDismiss,
+        onSelect = { profileId -> onSelect(timer, profileId) },
+    )
+}

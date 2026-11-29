@@ -89,6 +89,35 @@
 | `21edf2b` | 首页快速创建的 DDL 补 `locked`（§2.15） |
 | `696284c` | `PanelState` 移到 `ui/panels`，消除 `panels`↔`ui` 循环依赖（§2.20） |
 
+### 0.45 新发现：`新建面板` 不创建示例计时器（2026-11-29 真机）
+
+**现象**：面板页 → 面板管理 → 新建面板 → 输入名字 → 确定。
+
+- 面板**创建成功**（`panels` 1→2，名字与 `sortOrder` 都对）
+- 但**示例计时器没有创建**：`timers` 行数不变、`panel_timers` 里没有新面板的引用，
+  新面板进去显示「这个面板还没有内容，点右下角添加」
+
+**这不是重构引入的**。用两组代码都复现：
+
+1. 把落库逻辑抽成 `PanelsActions.createPanelWithSampleTimer` → 复现
+2. **把逻辑逐字恢复成重构前的内联写法** → **仍然复现**
+
+也就是说：`db.panelDao().upsert(Panel(...))` 之后那条
+`db.timerDao().upsert(TimerItem(label = "5 分钟", durationMillis = 300_000L))`
+没有生效，且**没有异常、没有崩溃日志**。
+
+**已排除**：
+- `TimerItem.id` 确实是 `@PrimaryKey(autoGenerate = true)`，`timerDao().upsert` 是 `@Upsert`
+  （同一份 `@Upsert` 在「加计时器」路径里工作正常，能成功建出 id=27 的计时器）
+- 不是主键冲突、不是缺少必填字段（`TimerItem` 除 `durationMillis` 外全有默认值）
+
+**未定位**：为什么一模一样的调用在「新建面板」上下文里不生效。
+下一步怀疑方向：协程在第一个 suspend 之后被取消（`rememberCoroutineScope` 的生命周期），
+或 `panels` 流变更触发的重组中断了那次 `scope.launch`。
+
+**影响**：功能上只是少了示例计时器（面板仍是空的、可用），**不丢数据**。
+但它解释了「新建面板后是一片空白」这个体验问题。
+
 ### 0.5 `PanelsScreen` 为什么不能"按注释机械拆分"（2026-11-29 实测）
 
 原计划是「按文件里已有的分区注释拆成 5 个文件」。**这个前提不成立**，理由有三：
