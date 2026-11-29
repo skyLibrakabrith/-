@@ -1,4 +1,4 @@
-package at.cwiesner.android.visualtimer.ext.panels
+package at.cwiesner.android.visualtimer.ext.ui.panels
 
 import android.widget.Toast
 import androidx.compose.runtime.Composable
@@ -26,8 +26,6 @@ import at.cwiesner.android.visualtimer.ext.domain.TimerRuntime
 import at.cwiesner.android.visualtimer.ext.settings.ColorMode
 import at.cwiesner.android.visualtimer.ext.settings.SettingsRepo
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
-import at.cwiesner.android.visualtimer.ext.ui.panels.EntryKind
-import at.cwiesner.android.visualtimer.ext.ui.panels.PanelEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch

@@ -1,7 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
 import android.util.Log
-import at.cwiesner.android.visualtimer.ext.panels.rememberPanelState
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable

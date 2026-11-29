@@ -287,6 +287,13 @@ private suspend fun createTimer(
             durationMillis = durationMillis.coerceAtLeast(1000L),
             kind = kind,
             deadlineEpochMillis = deadline,
+            // DDL 一旦创建就锁定：它的时长由截止时刻决定，不允许再改。
+            //
+            // 这条规则原来只在 `DeadlineCreator`（首页「创建 DDL」菜单那条路径）
+            // 里写了，而首页快速创建走的正是本函数 —— 于是**同一个 DDL
+            // 从菜单建是锁定的、从快速创建建是可编辑的**（架构评审 §2.15）。
+            // 与 `TimerItem.isEditable` 配合，编辑入口对它不出现。
+            locked = kind == TimerKind.Deadline,
         ),
     )
     val existing = db.panelDao().refsOf(panelId)
