@@ -373,9 +373,11 @@ class TimerOverlayService : Service() {
                     for (c in 0 until row.childCount) {
                         val dial = row.getChildAt(c) as? OverlayDialView ?: continue
                         val rt = shown.getOrNull(idx) ?: break
-                        dial.progress = if (rt.totalMillis > 0)
-                            (rt.remainingMillis.toFloat() / rt.totalMillis).coerceIn(0f, 1f)
-                        else 0f
+                        dial.progress =
+                            at.cwiesner.android.visualtimer.ext.domain.dialOuterFraction(
+                                rt.remainingMillis,
+                                rt.totalMillis,
+                            )
                         // 按设置的变色模式取色（与面板同一套 pickColor）
                         dial.arcColor = pickOverlayColor(
                             remainingMillis = rt.remainingMillis,
@@ -408,9 +410,11 @@ class TimerOverlayService : Service() {
                 for (c in 0 until perRow) {
                     val rt = shown.getOrNull(idx) ?: break
                     val dial = OverlayDialView(this).apply {
-                        progress = if (rt.totalMillis > 0)
-                            (rt.remainingMillis.toFloat() / rt.totalMillis).coerceIn(0f, 1f)
-                        else 0f
+                        progress =
+                            at.cwiesner.android.visualtimer.ext.domain.dialOuterFraction(
+                                rt.remainingMillis,
+                                rt.totalMillis,
+                            )
                         // 按设置的变色模式取色（与面板同一套 pickColor）
                         arcColor = pickOverlayColor(
                             remainingMillis = rt.remainingMillis,

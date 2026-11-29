@@ -59,6 +59,13 @@ data class TimerRuntime(
      */
     val stopwatchBaseMillis: Long = 0L,
 ) {
+    /**
+     * 进度比例（仅倒计时有意义）。
+     *
+     * **正计时返回 0** —— 它没有终点。若要用它画圆环，请改用
+     * [at.cwiesner.android.visualtimer.ext.domain.dialOuterFraction]，
+     * 那个对正计时会按 30 分钟一圈给出比例。
+     */
     val progress: Float
         get() = if (totalMillis <= 0L) 0f
         else (remainingMillis.toFloat() / totalMillis).coerceIn(0f, 1f)

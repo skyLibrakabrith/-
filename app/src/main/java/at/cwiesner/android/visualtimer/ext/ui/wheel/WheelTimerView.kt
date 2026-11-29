@@ -104,25 +104,14 @@ fun PieTimerView(
     val stepMillis = (stepMinutes * 60_000L).toLong()
     val maxMillis = maxMinutes * 60_000L
     /**
-     * 正计时外圈一圈的时长。
+     * 外圈填充比例。
      *
-     * 正计时没有终点（`totalMillis` 恒为 0），所以不能按"剩余比例"算进度 ——
-     * 原来 `progress` 直接返回 0，圆环**永远空着不动**（用户反馈"正计时没轮盘动画"）。
-     *
-     * 现在改成按固定周期转圈：外圈 30 分钟走满一圈，内圈 1 分钟走满一圈。
-     * 这样"还在走"这件事在视觉上是持续的，且能凭弧长读出已经走了多久。
+     * 正计时（`totalMillis` 恒为 0）没有终点，算不出"剩余比例"，
+     * 所以走 [dialOuterFraction] 的**30 分钟一圈**分支 ——
+     * 否则圆环永远是空的、一动不动（用户报的「正计时没轮盘动画」）。
      */
-    val stopwatchRingMillis = 30 * 60_000L
-
-    val progress = when {
-        // 正计时：已计时长在 30 分钟这一圈里的位置
-        totalMillis <= 0L -> {
-            if (remainingMillis <= 0L) 0f
-            else ((remainingMillis % stopwatchRingMillis).toFloat() / stopwatchRingMillis)
-                .let { if (it == 0f && remainingMillis > 0L) 1f else it }
-        }
-        else -> (remainingMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
-    }
+    val progress: Float =
+        at.cwiesner.android.visualtimer.ext.domain.dialOuterFraction(remainingMillis, totalMillis)
 
     var dragFraction by remember { mutableFloatStateOf(-1f) }
 
@@ -165,12 +154,8 @@ fun PieTimerView(
 
     // 内盘粒度：长时长按小时，短时长按分钟；正计时固定 1 分钟一圈
     val subUnit = if (totalMillis >= 3_600_000L) 3_600_000L else 60_000L
-    val subProgress = if (totalMillis <= 0L) {
-        // 正计时内圈：每 60 秒走满一圈
-        ((remainingMillis % 60_000L).toFloat() / 60_000L)
-    } else {
-        ((remainingMillis % subUnit).toFloat() / subUnit).coerceIn(0f, 1f)
-    }
+    val subProgress: Float =
+        at.cwiesner.android.visualtimer.ext.domain.dialInnerFraction(remainingMillis, totalMillis)
 
     // 盘面始终是一个「居中的正方形」：
     // 直径取父容器宽高里较小的那个。之前 fillParent=true 时用 fillMaxSize，
@@ -490,8 +475,9 @@ internal fun pickColor(
     intervalMinutes: Long,
     fractionDivisions: Int,
 ): Color {
-    val frac = if (totalMillis <= 0L) 0f
-    else (remainingMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
+    val frac = at.cwiesner.android.visualtimer.ext.domain.dialOuterFraction(
+        remainingMillis, totalMillis,
+    )
 
     // 暂停时**保持**暂停那一刻的颜色，不要跳变。
     //
