@@ -49,7 +49,6 @@ import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCreator
 import at.cwiesner.android.visualtimer.ext.domain.StepSequenceEngine
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
-import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceEditorScreen
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceFocusScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
@@ -454,18 +453,21 @@ fun PanelsScreen(
         allSequences.firstOrNull { it.id == sid }
     }
     if (editingSeq != null) {
-        SequenceEditorScreen(
+        SequenceEditorOverlay(
             sequence = editingSeq,
             steps = stepsBySequence[editingSeq.id].orEmpty(),
-            onDismiss = { editingSequenceId = null; state.refreshSteps() },
-            onSave = { name, timeout, stepDrafts ->
+            onDismiss = {
+                editingSequenceId = null
+                state.refreshSteps()
+            },
+            onSave = { sequence, name, timeout, stepDrafts ->
                 scope.launch {
                     // 落库细节（级联删除步骤、批量插入、引擎同步）都在
                     // `PanelsActions.saveSequenceWithSteps` 里 —— 界面层只管调用时机。
                     saveSequenceWithSteps(
                         db = db,
                         engine = app.sequenceEngine,
-                        sequence = editingSeq,
+                        sequence = sequence,
                         fallbackPanelId = currentPanel?.id,
                         name = name,
                         timeoutMillis = timeout,
@@ -478,7 +480,6 @@ fun PanelsScreen(
                     )
                 }
             },
-            modifier = Modifier.fillMaxSize(),
         )
         return
     }
@@ -1340,37 +1341,31 @@ fun PanelsScreen(
 
     // ---- 编辑已有计时器（列表模式 / 长按卡片）----
     val editingTimer = editingTimerId?.let { id -> allTimers.firstOrNull { it.id == id } }
-    if (editingTimer != null) {
-        TimerEditDialog(
-            alertProfiles = alertProfiles,
-            initialLabel = editingTimer.label ?: "",
-            initialDuration = editingTimer.durationMillis,
-            initialAlertProfileId = editingTimer.alertProfileId,
-            title = "编辑计时器",
-            onDismiss = { editingTimerId = null },
-            onConfirm = { label, duration, deadlineEpoch, alertProfileId ->
-                editingTimerId = null
-                scope.launch {
-                    // 落库与运行时同步的细节都在 `PanelsActions.saveEditedTimer` 里 ——
-                    // 界面层只管调用时机。那段逻辑有三个必须保持的规则
-                    // （不 clear 运行时 / DDL 类型与截止时刻原样保留 / 时长变了作废到点结论）。
-                    saveEditedTimer(
-                        db = db,
-                        runner = runner,
-                        timer = editingTimer,
-                        label = label,
-                        durationMillis = duration,
-                        deadlineEpochMillis = deadlineEpoch,
-                        alertProfileId = alertProfileId,
-                        toast = { msg -> toast(msg) },
-                    )
-                }
-            },
-        )
-    }
+    ExistingTimerEditor(
+        timer = editingTimer,
+        alertProfiles = alertProfiles,
+        onDismiss = { editingTimerId = null },
+        onConfirm = { timer, label, duration, deadlineEpoch, alertProfileId ->
+            editingTimerId = null
+            scope.launch {
+                // 落库与运行时同步的细节都在 `PanelsActions.saveEditedTimer` 里。
+                saveEditedTimer(
+                    db = db,
+                    runner = runner,
+                    timer = timer,
+                    label = label,
+                    durationMillis = duration,
+                    deadlineEpochMillis = deadlineEpoch,
+                    alertProfileId = alertProfileId,
+                    toast = { msg -> toast(msg) },
+                )
+            }
+        },
+    )
 
     if (showNewTimer && currentPanel != null) {
-        TimerEditDialog(
+        NewTimerDialog(
+            visible = showNewTimer,
             alertProfiles = alertProfiles,
             onDismiss = { showNewTimer = false },
             onConfirm = { label, duration, deadlineEpoch, alertProfileId ->
@@ -1385,7 +1380,7 @@ fun PanelsScreen(
                         deadlineEpochMillis = deadlineEpoch,
                         alertProfileId = alertProfileId,
                     )
-                    return@TimerEditDialog
+                    return@NewTimerDialog
                 }
                 scope.launch {
                     val timerId = createCountdownTimer(

@@ -1,6 +1,9 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
+import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceEditorScreen
+import androidx.compose.ui.Modifier
 import at.cwiesner.android.visualtimer.ext.ui.common.AiSplitDialog
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
 import androidx.compose.ui.unit.sp
@@ -25,6 +28,7 @@ import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
 import at.cwiesner.android.visualtimer.ext.data.GroupMember
 import at.cwiesner.android.visualtimer.ext.data.Panel
 import at.cwiesner.android.visualtimer.ext.data.StepSequence
+import at.cwiesner.android.visualtimer.ext.data.Step
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewDialog
@@ -321,5 +325,77 @@ internal fun AiSplitOverlay(
         // 预填原计时器的名字，用户不用重打一遍
         initialInput = timer.label ?: "",
         onApply = { steps -> onApply(timer, steps) },
+    )
+}
+
+/**
+ * 序列编辑器（全屏页，长按序列块进入）。
+ *
+ * 注意：它**不是**对话框，而是整屏覆盖。调用点仍然保留
+ * `if (editingSeq != null) { …; return }` 的早返回语义 ——
+ * 因为"编辑器打开时不渲染面板主体"这件事只有调用点知道。
+ */
+@Composable
+internal fun SequenceEditorOverlay(
+    sequence: StepSequence?,
+    steps: List<Step>,
+    onDismiss: () -> Unit,
+    onSave: (StepSequence, String, Long, List<StepDraft>) -> Unit,
+) {
+    if (sequence == null) return
+    SequenceEditorScreen(
+        sequence = sequence,
+        steps = steps,
+        onDismiss = onDismiss,
+        onSave = { name, timeout, stepDrafts -> onSave(sequence, name, timeout, stepDrafts) },
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+/**
+ * 编辑已有计时器（列表模式 / 长按卡片）。
+ *
+ * 把 `timer` 回传给调用方，避免对话框闭包捕获外部变量 ——
+ * 那个 lambda 可能在下一次重组后才执行。
+ */
+@Composable
+internal fun ExistingTimerEditor(
+    timer: TimerItem?,
+    alertProfiles: List<AlertProfile>,
+    onDismiss: () -> Unit,
+    onConfirm: (TimerItem, String, Long, Long?, Long?) -> Unit,
+) {
+    if (timer == null) return
+    TimerEditDialog(
+        alertProfiles = alertProfiles,
+        initialLabel = timer.label ?: "",
+        initialDuration = timer.durationMillis,
+        initialAlertProfileId = timer.alertProfileId,
+        title = "编辑计时器",
+        onDismiss = onDismiss,
+        onConfirm = { label, duration, deadlineEpoch, alertProfileId ->
+            onConfirm(timer, label, duration, deadlineEpoch, alertProfileId)
+        },
+    )
+}
+
+/**
+ * 新建普通计时器 / DDL 第一步（选截止时刻）。
+ *
+ * 「选了截止时刻」表示用户走的是 DDL 两步流程，**转交第二步**的分支
+ * 留在调用点 —— 那属于流程编排，不是这个对话框的职责。
+ */
+@Composable
+internal fun NewTimerDialog(
+    visible: Boolean,
+    alertProfiles: List<AlertProfile>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Long, Long?, Long?) -> Unit,
+) {
+    if (!visible) return
+    TimerEditDialog(
+        alertProfiles = alertProfiles,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
     )
 }
