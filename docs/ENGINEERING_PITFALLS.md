@@ -585,6 +585,93 @@ commit 里明确断言：「未暂停时与改动前**完全等价**」，并给
 
 ---
 
+### 12. 分母为 0 的比例计算（真实发生 3 处，同一个 bug）
+
+**现象**：用户报「正计时没轮盘动画」。三处表盘（面板卡片、全屏页、悬浮窗）全部不显示圆环。
+
+**根因**：正计时用 `totalMillis = 0` 表示「没有终点」，而各处写的都是
+
+```kotlin
+val progress = if (totalMillis <= 0L) 0f else remaining / total
+```
+
+分母为 0 → 返回 0 → `if (fraction > 0f) drawArc(...)` 直接跳过。**不是动画卡住，是根本没画。**
+
+**为什么是三处**：面板、全屏、悬浮窗**各写了一份**同样的算式，改一处修不好另外两处。
+
+**教训**：
+- 「同一个算式出现在多处」= 迟早只改一半。抽成 `domain/DialFractions.kt` 一个函数。
+- `totalMillis <= 0 → 0f` 这种兜底看起来很安全，实际把「没有终点」误当成「进度为 0」。
+
+### 13. 把「历史事实」当「当前状态」用（真实发生 1 次）
+
+**现象**：悬浮窗里永远留着几张 `0s` 的僵尸圆盘。
+
+**根因**：
+
+```kotlin
+filter { it.running || it.expired }   // expired = 曾经到过点，停止后仍为 true
+```
+
+而 `ExtApplication` 决定服务起停用的是 `count { it.running }` ——
+**服务在跑，但里面画着不跑的东西**。两个口径不一致。
+
+**教训**：
+- 判断「现在」只能用即时状态（`running` / `isOverdue`），`expired` 是历史。
+- 同一个语义在**显示侧**和**生命周期侧**必须用同一个判据，否则一定错位。
+
+### 14. 缓存标记未在分支间归零（真实发生 1 次，潜在）
+
+**现象**（潜在，读码发现）：悬浮窗在「全部停止 → 再启动」后卡在「暂无运行中的计时器」。
+
+**根因**：增量刷新靠两个数字判断结构能否复用 —— `box.tag`（已建几个表盘）与 `childCount`（行数）。
+空列表分支 `removeAllViews()` 后塞了个 `TextView`，**却忘了把 `box.tag` 归零**：
+
+```
+清空 → 再来 1 个计时器：
+  childCount = 1 == rows = 1   ✓
+  box.tag    = 上一批 size     ✓   ← 假象
+→ 走增量分支 → getChildAt(0) as? LinearLayout 对 TextView 失败
+→ continue → 什么都不刷新
+```
+
+**教训**：
+- 缓存/标记类字段（`tag`、`cachedSize`…）在每个分支里都要维护，否则跨分支污染。
+- 用类型校验兜底（`as? LinearLayout`）时，**失败路径不能只是 `continue`** —— 那等于静默放弃刷新。
+- 「两个数字恰好都相等」是最难查的一类 bug，抽成纯函数 `shouldReuseOverlayStructure` 加测试。
+
+### 15. 测试里复制被测算法（真实发生 1 次）
+
+**现象**：写了 `StopwatchRingTest`，在测试类里**复制了一份** `outerFraction` 实现。
+7 个测试全过，但测的是复制品，不是生产代码。
+
+**教训**：
+- 测试必须调用**生产函数**。复制品会与实现漂移，测过了也不代表线上对。
+- 正确做法：把算法抽成 `domain/DialFractions.kt` 的公开函数，测试直接调它
+  （改成 `DialFractionTest` 后用例从 7 个涨到 13 个，且真的能拦住回归）。
+
+### 16. 正则批量替换的残留（真实发生 1 次）
+
+**现象**：用正则把两处 `progress = if (rt.totalMillis > 0) ... else 0f` 换成函数调用，
+正则只匹配到前半段，**留下了孤立的 `else 0f`**，靠编译才暴露。
+
+**教训**：
+- 用正则改多行代码后，**必须回读改动区域**，不能只看"替换了 N 处"。
+- 替换后立即编译，别攒着一起编译。
+
+### 17. 工具链的两个坑（本轮新发现）
+
+**① PowerShell 5.1 的 `Set-Content -Encoding UTF8` 会写 BOM**，
+用它生成的 commit message 带着 BOM。用 Python 写、或 `git commit -m` 直接给。
+
+**② 硬编码的 GitHub token 会失效**（401 Unauthorized）。本机 `gh` 已登录且 token 有效，
+用 `gh auth token` 取当前令牌，不要写死在脚本里：
+
+```powershell
+$env:GH_TOKEN = (& 'C:\Program Files\GitHub CLI\gh.exe' auth token).Trim()
+python tools/gh_push.py
+```
+
 # 二、工具化建议汇总（含误报率评估）
 
 任务要求：**诚实评估误报率，不是所有规则都值得加**。基于在真实代码上的实测：

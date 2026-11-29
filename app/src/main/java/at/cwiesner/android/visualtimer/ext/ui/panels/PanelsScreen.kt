@@ -54,13 +54,11 @@ import at.cwiesner.android.visualtimer.ext.data.TimerGroup
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.data.TimerKind
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
-import at.cwiesner.android.visualtimer.ext.domain.DeadlineCreator
 import at.cwiesner.android.visualtimer.ext.domain.StepSequenceEngine
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
 import at.cwiesner.android.visualtimer.ext.ui.common.AiCompileDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.AiSplitDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewDialog
-import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceEditorScreen
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceFocusScreen
 import kotlinx.coroutines.CancellationException
@@ -1490,9 +1488,8 @@ fun PanelsScreen(
     // ---- 序列删除确认（全屏序列视图的删除图标 / 面板编辑器里的删除触发）----
     val seqToDelete = sequenceDeleteTarget
     if (seqToDelete != null) {
-        ConfirmDeleteDialog(
-            title = "删除序列",
-            text = "「" + seqToDelete.name + "」及其全部阶段会被永久删除，无法撤销。",
+        SequenceDeleteConfirmDialog(
+            sequence = seqToDelete,
             onDismiss = { sequenceDeleteTarget = null },
             onConfirm = { deleteSequenceCascade(seqToDelete) },
         )
@@ -1503,9 +1500,9 @@ fun PanelsScreen(
         allTimers.firstOrNull { it.id == id }
     }
     if (alertPickerTimer != null) {
-        AlertProfilePickerDialog(
+        TimerAlertPickerDialog(
+            timer = alertPickerTimer,
             profiles = alertProfiles,
-            selectedId = alertPickerTimer.alertProfileId,
             onDismiss = { alertPickerTimerId = null },
             onSelect = { pid ->
                 scope.launch {
@@ -1520,69 +1517,14 @@ fun PanelsScreen(
     // ---- 编辑已有计时器（列表模式 / 长按卡片）----
     val editingTimer = editingTimerId?.let { id -> allTimers.firstOrNull { it.id == id } }
     if (editingTimer != null) {
-        TimerEditDialog(
+        ExistingTimerEditDialog(
+            timer = editingTimer,
             alertProfiles = alertProfiles,
-            initialLabel = editingTimer.label ?: "",
-            initialDuration = editingTimer.durationMillis,
-            initialAlertProfileId = editingTimer.alertProfileId,
-            title = "编辑计时器",
+            db = db,
+            runner = runner,
+            scope = scope,
+            onToast = { msg -> toast(msg) },
             onDismiss = { editingTimerId = null },
-            onConfirm = { label, duration, deadlineEpoch, alertProfileId ->
-                editingTimerId = null
-                scope.launch {
-                    // DDL 计时器的类型与截止时刻必须原样保留。
-                    // 之前这里无条件写 kind = Countdown：一旦从列表里编辑一个
-                    // locked 迁移后仍为 false 的旧 DDL，它就静默退化成了普通倒计时。
-                    val keepDeadline = editingTimer.kind == TimerKind.Deadline
-                    db.timerDao().upsert(
-                        editingTimer.copy(
-                            label = label.ifBlank { null },
-                            durationMillis = duration,
-                            alertProfileId = alertProfileId,
-                            kind = if (keepDeadline) TimerKind.Deadline else TimerKind.Countdown,
-                            deadlineEpochMillis = if (keepDeadline) {
-                                editingTimer.deadlineEpochMillis
-                            } else {
-                                deadlineEpoch
-                            },
-                            locked = keepDeadline && editingTimer.locked,
-                        ),
-                    )
-                    // 时长变了：不能直接 clear()。
-                    // 原来无条件 `runner.clear(id)` 把**整条运行时删掉**：
-                    // 正在跑的倒计时归零、正在响的提醒被 acknowledge ——
-                    // 用户只是改了个名字，计时器却被重置了。
-                    // 现在：
-                    // · 运行时不存在 → 什么都不用做（下次 start 会从库里取新值）
-                    // · 时长没变 → 只同步 label（悬浮窗/通知/卡片标题都读运行时）
-                    // · 时长真变了 → 换上新的 total 并作废「到点」结论，
-                    //   但保留 running，正在跑的继续跑
-                    val cur = runner.get(editingTimer.id)
-                    if (cur != null) {
-                        val newDeadline = editingTimer.deadlineEpochMillis
-                        val durationChanged = !keepDeadline && cur.totalMillis != duration
-                        if (keepDeadline && newDeadline != null) {
-                            // DDL：终点由截止时刻决定，运行时里那份 deadlineEpochMillis
-                            // 才是 tick 实际用的值，不同步就还是按旧时刻走
-                            if (cur.deadlineEpochMillis != newDeadline) {
-                                val nowMs = System.currentTimeMillis()
-                                runner.replaceDeadline(editingTimer.id, newDeadline, nowMs)
-                                runner.markLeadsBaseline(
-                                    editingTimer.id,
-                                    (newDeadline - nowMs).coerceAtLeast(0L),
-                                )
-                            }
-                        } else if (durationChanged) {
-                            runner.replaceTotal(editingTimer.id, duration)
-                            // 新的剩余时长下，已经过去的提前提醒档位要立刻标掉，
-                            // 否则第一次 tick 会把一串档位同时触发
-                            runner.markLeadsBaseline(editingTimer.id, duration)
-                        }
-                        runner.updateLabel(editingTimer.id, label.ifBlank { null })
-                    }
-                    toast("已保存：" + label.ifBlank { "未命名" })
-                }
-            },
         )
     }
 
@@ -1634,85 +1576,21 @@ fun PanelsScreen(
     // ---- DDL 创建第二步：选提前提醒档位 ----
     //
     // 入口只有一个：首页「创建 DDL」按钮（`HomeScreen` → `DeadlineCreator`）。
-    // 面板页原来还有一条「新建截止时刻」的独立入口，已随抽屉项一起删掉 ——
-    // 同一种东西两条实现路径，正是历史上「首页建的 DDL 不自动开始」的成因。
-    //
-    // 走到这里的流程：`pendingDeadline` 被赋值（本轮已无面板页入口，
-    // 但保留这段是因为 PendingDeadline 类型与 commitDeadline 仍被其它路径使用）。
+    // 背景与落库逻辑见 `PanelsOverlays.kt` 里 `DdlLeadTimeDialog` / `commitDeadline`。
     val pending = pendingDeadline
     if (pending != null) {
         val now = System.currentTimeMillis()
-        val remaining = (pending.deadlineEpochMillis - now).coerceAtLeast(1000L)
-
-        /**
-         * 真正落库 + 挂到面板 + 自动开始 + 登记提前提醒。
-         *
-         * 参数全部显式传入（pid / 截止时刻 / 名称），不依赖捕获的 Composable 局部变量 ——
-         * 这个 lambda 可能在下一次重组后执行，捕获到的 `currentPanel` 等值可能已经过期。
-         *
-         * ## 为什么改成委托
-         *
-         * 这个函数原来的实现体（写库 locked=true → upsertRefs → startUntil →
-         * clearTimer + upsertAll 提醒行 → 回读 forTimer → attachLeadMinutes →
-         * markLeadsBaseline）已被逐行搬到 `DeadlineCreator.createDeadline`。
-         * 原因：首页 `HomeScreen` 的「创建 DDL」按钮走的是另一套 `createTimer()`，
-         * 那套只写了 kind 和 deadlineEpochMillis，漏了 locked / startUntil /
-         * 提醒落库这三件事（后果分别是「DDL 可被编辑」「创建后不自动开始」
-         * 「永远不会有提醒」）。而首页是底部导航第一个 tab、默认落地页，
-         * 这条有缺陷的路径反而最常被走到。
-         *
-         * 抽成共享函数后两个入口共用同一份实现，就不会再各自分叉。
-         * 这里只保留本界面特有的部分：拿 `db` / `runner`、取 now、以及 toast 文案。
-         */
-        suspend fun commitDeadline(
-            panelId: Long,
-            label: String,
-            deadlineAt: Long,
-            leads: List<Long>,
-            alertProfileId: Long?,
-        ) {
-            DeadlineCreator.createDeadline(
-                db = db,
-                runner = runner,
-                panelId = panelId,
-                label = label,
-                deadlineAt = deadlineAt,
-                leads = leads,
-                alertProfileId = alertProfileId,
-                now = System.currentTimeMillis(),
-            )
-            // 保留原来的 toast 文案：用户可见行为不变
-            toast(
-                if (leads.isEmpty()) "DDL 已创建并开始计时（未设提前提醒）"
-                else "DDL 已创建并开始计时，${leads.size} 个提前提醒",
-            )
-        }
-
-        // 在组合期把当前面板 id 取出来，传给上面的函数
-        val panelId = currentPanel?.id
-
-        DeadlineLeadTimeDialog(
-            remainingMillis = remaining,
+        DdlLeadTimeDialog(
+            label = pending.label,
+            deadlineAt = pending.deadlineEpochMillis,
+            alertProfileId = pending.alertProfileId,
+            remainingMillis = (pending.deadlineEpochMillis - now).coerceAtLeast(1000L),
+            panelId = currentPanel?.id,
+            db = db,
+            runner = runner,
+            scope = scope,
+            onToast = { msg -> toast(msg) },
             onDismiss = { pendingDeadline = null },
-            onConfirm = { leads ->
-                pendingDeadline = null
-                if (panelId == null) {
-                    toast("先选一个面板")
-                } else {
-                    scope.launch {
-                        // 两条入口（菜单「新建截止时刻」/「加计时器 → 截止时刻」）
-                        // 在这里汇流：落库与提前提醒写入都只发生在 commitDeadline 内部，
-                        // 所以提醒行一定带着正确的 timerId，不需要事后再靠内容匹配补写。
-                        commitDeadline(
-                            panelId = panelId,
-                            label = pending.label,
-                            deadlineAt = pending.deadlineEpochMillis,
-                            leads = leads,
-                            alertProfileId = pending.alertProfileId,
-                        )
-                    }
-                }
-            },
         )
     }
 }
