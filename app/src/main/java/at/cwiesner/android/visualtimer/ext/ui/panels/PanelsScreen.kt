@@ -1172,29 +1172,16 @@ fun PanelsScreen(
             onConfirm = { orderedSteps ->
                 compileGroups = null
                 scope.launch {
-                    // 建序列（先建空的，拿到 id 再写步骤）
-                    val seqId = db.sequenceDao().upsert(
-                        StepSequence(
-                            // StepDraft 里叫 label（和 Step.label 对齐），不是 title
-                            name = orderedSteps.firstOrNull()?.label?.takeIf { it.isNotBlank() }
-                                ?.let { "整理：$it" } ?: "整理结果",
-                            panelId = compilePanelId ?: currentPanel?.id,
-                            sortOrder = (panelSequences.maxOfOrNull { it.sortOrder } ?: -1) + 1,
-                        ),
+                    // 落库细节在 `PanelsActions.createSequenceFromCompileSteps` 里。
+                    // 注意那条路径仍用 `upsertStep` 循环，与「拆解」的批量插入不一致 ——
+                    // 本次只做搬移，插入策略的疑问记在函数 KDoc 里。
+                    val seqId = createSequenceFromCompileSteps(
+                        db = db,
+                        fallbackPanelId = compilePanelId ?: currentPanel?.id,
+                        steps = orderedSteps,
+                        existingSequences = panelSequences,
+                        toast = { msg -> toast(msg) },
                     )
-                    orderedSteps.forEachIndexed { idx, d ->
-                        db.sequenceDao().upsertStep(
-                            Step(
-                                sequenceId = seqId,
-                                durationMillis = d.durationMillis,
-                                label = d.label.ifBlank { null },
-                                order = idx,
-                                difficulty = d.difficulty,
-                                context = d.context,
-                            ),
-                        )
-                    }
-                    toast("已生成序列，共 ${orderedSteps.size} 步，可在这里调整顺序")
                     // 直接打开序列编辑器 —— 用户仍可能想再调
                     editingSequenceId = seqId
                 }
@@ -1221,39 +1208,20 @@ fun PanelsScreen(
                         toast("先选一个面板")
                         return@launch
                     }
-                    val seqId = db.sequenceDao().upsert(
-                        StepSequence(
-                            name = splitTarget.label ?: "拆解结果",
-                            panelId = pid,
-                            sortOrder = (panelSequences.maxOfOrNull { it.sortOrder } ?: -1) + 1,
-                        ),
-                    )
-                    // 批量插入，不要用 upsertStep 循环。
-                    //
-                    // `Step.id` 是自增主键、构造时默认 0，循环 `upsertStep` 会让
-                    // Room 走 INSERT OR REPLACE 语义 —— 后一条覆盖前一条，
-                    // 最后表里只剩最后一个阶段（用户报的「拆解应用后只显示一个阶段」）。
-                    // insertSteps 是真正的批量自增插入，且在一个事务里。
-                    db.sequenceDao().insertSteps(
-                        steps.mapIndexed { idx, s ->
-                            Step(
-                                sequenceId = seqId,
-                                durationMillis = s.minutes * 60_000L,
-                                label = s.title.ifBlank { null },
-                                order = idx,
-                                difficulty = s.difficulty,
-                                context = s.context,
-                            )
+                    splitTimerIntoSequence(
+                        db = db,
+                        panelId = pid,
+                        timer = splitTarget,
+                        steps = steps,
+                        existingSequences = panelSequences,
+                        deleteTimer = { tid, panelRef -> deleteTimerRows(tid, panelRef) },
+                        onStepsChanged = {
+                            selectedIds = emptySet()
+                            state.refreshSteps()
                         },
+                        onCreated = { seqId -> editingSequenceId = seqId },
+                        toast = { msg -> toast(msg) },
                     )
-                    // 原计时器被序列取代：停掉运行时并移出面板，再彻底删掉这一行。
-                    // 只 removeRef 会留下孤儿行（面板里看不到但仍在库里）。
-                    deleteTimerRows(splitTarget.id, removeRefPanelId = pid)
-                    selectedIds = emptySet()
-                    // 让 stepsBySequence 重读，否则返回面板时拿到的是旧 map
-                    state.refreshSteps()
-                    toast("已拆成 ${steps.size} 阶段的序列")
-                    editingSequenceId = seqId
                 }
             },
         )

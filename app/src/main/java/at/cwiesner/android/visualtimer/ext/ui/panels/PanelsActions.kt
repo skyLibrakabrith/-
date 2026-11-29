@@ -1,6 +1,7 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
 import at.cwiesner.android.visualtimer.ext.data.AppDatabase
+import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
 import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
 import at.cwiesner.android.visualtimer.ext.domain.PanelRunner
@@ -259,4 +260,103 @@ internal suspend fun mergeTimersIntoSequence(
     onStepsChanged()
     toast("已合并 ${timers.size} 个阶段")
     onCreated(seqId)
+}
+
+/**
+ * 列表视图的「✨ 拆解」：把一个已有计时器拆成序列，原计时器被移除。
+ *
+ * 与 [mergeTimersIntoSequence] 方向相反（那是多个计时器 → 一个序列）。
+ *
+ * ## 用 `insertSteps` 批量插入（理由：性能，不是"循环会丢数据"）
+ *
+ * 一次事务内插完所有阶段，比循环 `upsertStep`（N 次单条事务）快得多。
+ *
+ * 注：这里原来写的理由是「循环 `upsertStep` 会 INSERT OR REPLACE、只剩最后一个阶段」——
+ * 那条结论**已被证伪**（Room 生成的是 `nullif(?, 0)`，id=0 绑 NULL 走自增，
+ * 不存在覆盖）。详见 `AppDatabase.insertSteps` 的 KDoc。
+ *
+ * ## 顺序
+ *
+ * 先建序列与阶段，**再**删原计时器，然后刷新步骤 / 清选中 / 打开新序列。
+ */
+internal suspend fun splitTimerIntoSequence(
+    db: AppDatabase,
+    panelId: Long,
+    timer: TimerItem,
+    steps: List<TodoStep>,
+    existingSequences: List<StepSequence>,
+    deleteTimer: suspend (Long, Long?) -> Unit,
+    onStepsChanged: () -> Unit,
+    onCreated: (Long) -> Unit,
+    toast: (String) -> Unit,
+) {
+    val seqId = db.sequenceDao().upsert(
+        StepSequence(
+            name = timer.label ?: "拆解结果",
+            panelId = panelId,
+            sortOrder = (existingSequences.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+        ),
+    )
+    db.sequenceDao().insertSteps(
+        steps.mapIndexed { idx, s ->
+            Step(
+                sequenceId = seqId,
+                durationMillis = s.minutes * 60_000L,
+                label = s.title.ifBlank { null },
+                order = idx,
+                difficulty = s.difficulty,
+                context = s.context,
+            )
+        },
+    )
+    // 原计时器被序列取代：停掉运行时并移出面板，再彻底删掉这一行。
+    // 只 removeRef 会留下孤儿行（面板里看不到但仍在库里）。
+    deleteTimer(timer.id, panelId)
+    onStepsChanged()
+    toast("已拆成 ${steps.size} 阶段的序列")
+    onCreated(seqId)
+}
+
+/**
+ * AI 编译器第 3 步：「排序 + 估时」确认后，把结果建成一个序列。
+ *
+ * ## 这里用 `upsertStep` 循环（**已核实是安全的**）
+ *
+ * 与 [splitTimerIntoSequence] 的批量 `insertSteps` 不同，但两者都正确：
+ * 循环 `upsertStep` 只是 N 次单条事务，慢一些，不会丢数据。
+ *
+ * 曾经有一版注释说"循环会只剩最后一个阶段"，那是**错误的**（已用 Room 生成代码
+ * 证伪：`INSERT ... VALUES (nullif(?, 0), ...)`，id=0 绑 NULL 走自增）。
+ * 所以这里不做"顺手修改"，避免在没有充分理由的情况下改变已工作的路径。
+ */
+internal suspend fun createSequenceFromCompileSteps(
+    db: AppDatabase,
+    fallbackPanelId: Long?,
+    steps: List<StepDraft>,
+    existingSequences: List<StepSequence>,
+    toast: (String) -> Unit,
+): Long {
+    val seqId = db.sequenceDao().upsert(
+        StepSequence(
+            // StepDraft 里叫 label（和 Step.label 对齐），不是 title
+            name = steps.firstOrNull()?.label?.takeIf { it.isNotBlank() }
+                ?.let { "整理：$it" } ?: "整理结果",
+            panelId = fallbackPanelId,
+            sortOrder = (existingSequences.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+        ),
+    )
+    steps.forEachIndexed { idx, d ->
+        db.sequenceDao().upsertStep(
+            Step(
+                sequenceId = seqId,
+                durationMillis = d.durationMillis,
+                label = d.label.ifBlank { null },
+                order = idx,
+                difficulty = d.difficulty,
+                context = d.context,
+            ),
+        )
+    }
+    toast("已生成序列，共 ${steps.size} 步，可在这里调整顺序")
+    return seqId
 }

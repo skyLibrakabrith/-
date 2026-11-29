@@ -107,17 +107,31 @@ interface SequenceDao {
     /**
      * 批量插入新步骤，返回各自的自增 id。
      *
-     * ## 为什么不能用 `upsertStep` 循环
+     * ## 与循环 `upsertStep` 的关系（**已核实，原来这里的说法是错的**）
      *
-     * `Step.id` 是 `@PrimaryKey(autoGenerate = true)`，构造时**默认 0**。
-     * `@Upsert` 对 id=0 的处理是"插入"，但连续多次传入 id=0 时，
-     * Room 生成的是 `INSERT OR REPLACE` 语义 —— 后一条**覆盖**前一条，
-     * 最终表里只剩下最后一个步骤。
+     * 本 KDoc 曾写着：「`@Upsert` 对连续 id=0 走 INSERT OR REPLACE，后一条覆盖前一条，
+     * 最终只剩最后一个步骤」，并把它当成「拆解后只显示一个阶段」的成因。
      *
-     * 用户看到的现象：「拆解应用以后只显示一个阶段」。
+     * **这条结论不成立。** 证据是 Room 2.6.1 为 `upsertStep` 生成的实际 SQL
+     * （`app/build/generated/ksp/debug/.../SequenceDao_Impl.java`）：
      *
-     * 用 `@Insert` 批量插入时，Room 走真正的自增路径，每行拿到不同的 id，
-     * 不会互相覆盖。而且是一个事务，比 N 次单条插入快得多。
+     * ```sql
+     * INSERT INTO `steps` (`id`, ...) VALUES (nullif(?, 0), ...)
+     * ```
+     *
+     * `nullif(id, 0)` 在 id=0 时绑定 **NULL**，而 `steps.id` 是
+     * `INTEGER PRIMARY KEY AUTOINCREMENT`、表上**没有任何唯一索引**，
+     * 于是 SQLite 每行分配新的 rowid —— **不存在覆盖**。
+     *
+     * 换句话说：循环 `upsertStep` 是安全的（只是 N 次单条事务，慢一些）。
+     * 当年「只显示一个阶段」的真正成因没有被记录，可能是别的写入路径
+     * （例如曾经的 `@Upsert` + 显式重复 id，或步骤列表本身只有一条）。
+     *
+     * ## 那为什么仍然推荐这个方法
+     *
+     * `@Insert` 批量插入是**一个事务**，N 条步骤只提交一次，比循环快得多；
+     * 而且一次拿到全部自增 id。所以新代码优先用它 —— 但理由是性能，
+     * **不是**"循环会丢数据"。
      *
      * @return 新插入行各自的 id，顺序与入参一致
      */
