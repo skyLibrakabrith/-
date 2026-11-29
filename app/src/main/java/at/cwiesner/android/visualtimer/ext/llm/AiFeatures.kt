@@ -94,11 +94,26 @@ class AiFeatures(
         }
     }
 
-    /** Estimator：单个活动 → 分钟数。 */
-    suspend fun estimate(activity: String): AiResult<Int> {
+    /**
+     * Estimator：单个活动 → 分钟数。
+     *
+     * @param difficulty 1–5，可空；与 [estimateList] 一致，难度会影响余量
+     * @param context 背景/理由，可空；决定「做多深」
+     */
+    suspend fun estimate(
+        activity: String,
+        difficulty: Int? = null,
+        context: String? = null,
+    ): AiResult<Int> {
         if (activity.isBlank()) return AiResult.Failed("先输入要估算的活动")
         val cfg = config()
-        return when (val raw = router.completeJson(cfg, LlmPrompts.ESTIMATE_SYSTEM, LlmPrompts.estimateUser(activity))) {
+        return when (
+            val raw = router.completeJson(
+                cfg,
+                LlmPrompts.ESTIMATE_SYSTEM,
+                LlmPrompts.estimateUser(activity, difficulty, context),
+            )
+        ) {
             is AiResult.Ok -> AiJson.parseMinutes(raw.value)
                 ?.let { AiResult.Ok(it) }
                 ?: AiResult.Failed("模型返回的格式看不懂，请重试")

@@ -198,6 +198,28 @@ object LlmPrompts {
         return sb.toString().trimEnd()
     }
 
-    fun estimateUser(activity: String): String =
-        "估算下面这件事需要多少分钟：\n" + activity.trim()
+    /**
+     * 单活动估时的用户消息。
+     *
+     * 与 [estimateListUser] 一致：难度和背景都是估时的关键依据 ——
+     * 难度 4 要比难度 1 留更多余量；背景决定「做多深」
+     * （「随便糊弄」和「要能交上去」差好几倍）。
+     *
+     * 两者都是可选的，为空时**整行不出现**（不要留空壳让模型胡编）。
+     */
+    fun estimateUser(
+        activity: String,
+        difficulty: Int? = null,
+        context: String? = null,
+    ): String {
+        val sb = StringBuilder()
+        sb.append("估算下面这件事需要多少分钟：\n").append(activity.trim())
+        if (difficulty != null) {
+            sb.append('\n').append("难度：").append(difficulty.coerceIn(1, 5))
+        }
+        if (!context.isNullOrBlank()) {
+            sb.append('\n').append("背景/理由：").append(context.trim())
+        }
+        return sb.toString()
+    }
 }

@@ -1,5 +1,16 @@
 package at.cwiesner.android.visualtimer.ext.ui.sequences
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import at.cwiesner.android.visualtimer.ext.ui.common.LevelSlider
+import at.cwiesner.android.visualtimer.ext.settings.AiMode
+import at.cwiesner.android.visualtimer.ext.llm.AiResult
+import at.cwiesner.android.visualtimer.ext.llm.AiFeatures
+import at.cwiesner.android.visualtimer.ext.ExtApplication
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +107,19 @@ fun SequenceEditorScreen(
     // 这是**条目上的 ✨**（把某一条换成几条），
     // 与已删除的「整体拆解」按钮不同：那个是往末尾追加。
     var splitTargetIndex by remember(sequence.id) { mutableStateOf<Int?>(null) }
+
+    // ---- 单条阶段的 AI 估时 ----
+    //
+    // 原来只能靠 CompileReviewDialog 一次估**整张列表**；序列编辑器里改完某一条的
+    // 名称/难度/背景之后，没有任何办法只重估这一条。这里补上「⏱」：
+    // 带上该条自己的难度与背景问模型，只回填它的时长。
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val aiSettings = (context.applicationContext as ExtApplication).settings
+    val ai = remember { AiFeatures(aiSettings) }
+    val aiMode by aiSettings.aiMode.collectAsState(initial = AiMode.Off)
+    var estimatingIndex by remember(sequence.id) { mutableStateOf<Int?>(null) }
+    var estimateHint by remember(sequence.id) { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -221,6 +245,47 @@ fun SequenceEditorScreen(
                                 //
                                 // 这个按钮把**这一条**交给 AI，拆完用它产出的若干条
                                 // **替换**原条目（位置不变），顺序也就自然接上了。
+                                if (aiMode != AiMode.Off) {
+                                    IconButton(
+                                        enabled = estimatingIndex == null && item.label.isNotBlank(),
+                                        onClick = {
+                                            estimatingIndex = index
+                                            estimateHint = null
+                                            scope.launch {
+                                                val r = ai.estimate(
+                                                    item.label,
+                                                    item.difficulty,
+                                                    item.context,
+                                                )
+                                                if (r is AiResult.Ok) {
+                                                    val ms = (r.value.toLong() * 60_000L)
+                                                        .coerceAtLeast(60_000L)
+                                                    draft = draft.toMutableList().also {
+                                                        it[index] = it[index]
+                                                            .copy(durationMillis = ms)
+                                                    }
+                                                    estimateHint = "第 ${index + 1} 条估了 ${r.value} 分钟"
+                                                } else if (r is AiResult.Failed) {
+                                                    estimateHint = r.message
+                                                }
+                                                estimatingIndex = null
+                                            }
+                                        },
+                                    ) {
+                                        if (estimatingIndex == index) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Filled.Timer,
+                                                contentDescription = "AI 估这一条的时长",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
                                 IconButton(
                                     onClick = { splitTargetIndex = index },
                                 ) {
@@ -299,9 +364,14 @@ fun SequenceEditorScreen(
     if (showAddStep) {
         StepEditDialog(
             onDismiss = { showAddStep = false },
-            onConfirm = { label, duration ->
+            onConfirm = { label, duration, difficulty, ctx ->
                 showAddStep = false
-                draft = draft + StepDraft(label = label, durationMillis = duration)
+                draft = draft + StepDraft(
+                    label = label,
+                    durationMillis = duration,
+                    difficulty = difficulty,
+                    context = ctx.ifBlank { null },
+                )
             },
         )
     }
@@ -346,10 +416,13 @@ fun SequenceEditorScreen(
 @Composable
 fun StepEditDialog(
     onDismiss: () -> Unit,
-    onConfirm: (label: String, durationMillis: Long) -> Unit,
+    onConfirm: (label: String, durationMillis: Long, difficulty: Int?, context: String) -> Unit,
 ) {
     var label by remember { mutableStateOf("") }
     var duration by remember { mutableLongStateOf(60_000L) }
+    // 难度/背景：与 AI 拆解产出的字段一致，估时和后续编辑都用得上
+    var difficulty by remember { mutableStateOf<Int?>(null) }
+    var ctx by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -369,10 +442,25 @@ fun StepEditDialog(
                     onDurationChange = { duration = it },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                LevelSlider(
+                    label = "难度",
+                    help = "越高越难，估时会留更多余量",
+                    value = difficulty ?: 3,
+                    enabled = true,
+                    onChange = { i -> difficulty = if (i == difficulty) null else i },
+                )
+                OutlinedTextField(
+                    value = ctx,
+                    onValueChange = { ctx = it },
+                    label = { Text("背景 / 理由（可空）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(label.trim(), duration) }) { Text("添加") }
+            TextButton(onClick = { onConfirm(label.trim(), duration, difficulty, ctx) }) {
+                Text("添加")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )

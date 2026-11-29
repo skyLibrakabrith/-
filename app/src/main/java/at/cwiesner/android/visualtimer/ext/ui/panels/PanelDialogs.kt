@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.ui.common.LevelSlider
 import at.cwiesner.android.visualtimer.ext.domain.DIAL_MAX_DRAG_MINUTES
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -96,6 +97,10 @@ fun TimerEditDialog(
     val ai = remember { AiFeatures(aiSettings) }
     var estimating by remember { mutableStateOf(false) }
     var estimateHint by remember { mutableStateOf<String?>(null) }
+    // 估时的两个可选依据：只影响本次猜测，不落库（TimerItem 没有这两个字段）。
+    var estimateDifficulty by remember { mutableStateOf<Int?>(null) }
+    var estimateContext by remember { mutableStateOf("") }
+    var showEstimateTuning by remember { mutableStateOf(false) }
 
     // 用 collectAsState 而不是 LaunchedEffect+局部 state：
     // 后者首帧是 Off（按钮不显示）、协程结束后才变成真值（按钮突然冒出来）——
@@ -151,7 +156,7 @@ fun TimerEditDialog(
                                 estimating = true
                                 estimateHint = null
                                 scope.launch {
-                                    when (val r = ai.estimate(label)) {
+                                    when (val r = ai.estimate(label, estimateDifficulty, estimateContext)) {
                                         is AiResult.Ok -> {
                                             // 至少 1 分钟，避免 0 时长
                                             duration = (r.value.toLong() * 60_000L)
@@ -174,6 +179,9 @@ fun TimerEditDialog(
                                 Text("⏱ 估一下")
                             }
                         }
+                        TextButton(onClick = { showEstimateTuning = !showEstimateTuning }) {
+                            Text(if (showEstimateTuning) "难度/背景 ▴" else "难度/背景 ▾")
+                        }
                         estimateHint?.let {
                             Text(
                                 it,
@@ -182,6 +190,24 @@ fun TimerEditDialog(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                    }
+                    if (showEstimateTuning) {
+                        // 难度为空表示「没标注」，与拆解/估时列表的语义一致
+                        LevelSlider(
+                            label = "难度",
+                            help = "越高，模型会留更多余量",
+                            value = estimateDifficulty ?: 3,
+                            enabled = !estimating,
+                            onChange = { i ->
+                                estimateDifficulty = if (i == estimateDifficulty) null else i
+                            },
+                        )
+                        OutlinedTextField(
+                            value = estimateContext,
+                            onValueChange = { estimateContext = it },
+                            label = { Text("背景 / 理由（可空）", fontSize = 11.sp) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
 

@@ -286,7 +286,7 @@ data class AiTuning(
  * 而这里恰恰需要"准确选第 N 档"。点格子没有这个问题。
  */
 @Composable
-private fun LevelSlider(
+internal fun LevelSlider(
     label: String,
     help: String,
     value: Int,
