@@ -48,6 +48,16 @@
         android:theme="@style/Theme.VisualTimerExtended"
         tools:targetApi="35">
 
+        <!-- 锁屏悬浮窗：透明、不点亮屏幕、锁屏时显示 -->
+        <activity
+            android:name=".ui.LockOverlayActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Transparent.NoDim" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"

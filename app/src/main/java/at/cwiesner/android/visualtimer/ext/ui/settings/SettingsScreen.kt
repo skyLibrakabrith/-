@@ -105,6 +105,9 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val confirmBeforeDelete by settings.confirmBeforeDelete.collectAsState(initial = true)
     val confirmTargets by settings.confirmTargets
         .collectAsState(initial = ALL_CONFIRM_TARGETS)
+    val lockScreenEnabled by settings.lockScreenEnabled.collectAsState(initial = true)
+    val lockScreenOverlay by settings.lockScreenOverlay.collectAsState(initial = true)
+    val lockScreenNotification by settings.lockScreenNotification.collectAsState(initial = true)
     // 悬浮窗权限状态（用户可能在系统里改过，每次重组重新查）
     var canOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
@@ -435,6 +438,38 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                     },
                 )
             }
+        }
+
+        // ---------- 锁屏显示 ----------
+        SettingsCard(title = "锁屏显示") {
+            Text(
+                "锁屏时显示正在跑的计时器：通知里能看到剩余时间，悬浮窗里能直接看到圆盘。" +
+                    "悬浮窗需要「显示在其他应用上层」权限，未授予时会退化成只有通知。",
+                fontSize = 12.sp,
+                color = ExtColors.TextDim,
+            )
+            ToggleRow(
+                label = "锁屏显示（总开关）",
+                checked = lockScreenEnabled,
+                onChange = { scope.launch { settings.setLockScreenEnabled(it) } },
+            )
+            ToggleRow(
+                label = "  · 锁屏悬浮窗",
+                checked = lockScreenOverlay,
+                onChange = { scope.launch { settings.setLockScreenOverlay(it) } },
+            )
+            if (!Settings.canDrawOverlays(context)) {
+                Text(
+                    "（当前没有悬浮窗权限，锁屏悬浮窗不会出现）",
+                    fontSize = 11.sp,
+                    color = ExtColors.Red,
+                )
+            }
+            ToggleRow(
+                label = "  · 锁屏通知显示剩余时间",
+                checked = lockScreenNotification,
+                onChange = { scope.launch { settings.setLockScreenNotification(it) } },
+            )
         }
 
         // ---------- 悬浮窗 ----------

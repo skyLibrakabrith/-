@@ -288,6 +288,9 @@ class ExtApplication : Application() {
         // 反过来的话 restoreInactive 会先塞一个满格的进去，
         // 而 applyRestored 遇到已存在的条目会跳过 —— 快照就白读了。
         restoreProgressAndInactive()
+        // 锁屏显示（通知公开可见 + 锁屏悬浮窗）。挂在这里而不是 Activity：
+        // 用户锁屏时 Activity 可能已经不在前台。
+        at.cwiesner.android.visualtimer.ext.service.LockScreenPresenter.attach(this)
     }
 
     /**
@@ -1104,6 +1107,10 @@ class ExtApplication : Application() {
             .setContentText("还有 " + DeadlineCalculator.formatRemaining(leadMinutes * 60_000L) + " 到期")
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // 锁屏上默认只显示"有一条通知"；计时/闹钟类要显式声明公开可见，
+            // 否则锁屏看不到是哪个计时器、剩多久。
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
             .setAutoCancel(true)
             .build()
         logCatching("notify-post-lead") { mgr.notify((rt.timerId + leadMinutes).toInt(), n) }
@@ -1140,6 +1147,8 @@ class ExtApplication : Application() {
             .setOnlyAlertOnce(true)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
             .setAutoCancel(true)
             .apply { pi?.let { setContentIntent(it) } }
             .build()
@@ -1150,6 +1159,12 @@ class ExtApplication : Application() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (mgr.getNotificationChannel(CHANNEL_ALERTS) != null) return
+        // 注意**不要**在这里设 lockscreenVisibility：
+        // 渠道一旦创建，应用就改不动它的 lockscreenVisibility（实测：写入后
+        // dumpsys 仍是 NO_OVERRIDE=-1000）。保持默认的 NO_OVERRIDE 反而正合适 ——
+        // 这种状态下锁屏是否显示内容由**每条通知自身**的 visibility 决定，
+        // 而 `postNotification` 里已经设了 VISIBILITY_PUBLIC。
+        // 如果哪天想显式控制，只能换一个新的渠道 id 重建（会丢掉用户对该渠道的设置）。
         mgr.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ALERTS,

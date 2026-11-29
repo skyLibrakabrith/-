@@ -229,6 +229,17 @@ class SettingsRepo(
         decodeConfirmTargets(it[KEY_CONFIRM_TARGETS])
     }
 
+    // ---------------- 锁屏显示 ----------------
+
+    /** 锁屏显示的总开关（默认开）：关掉后锁屏通知与锁屏悬浮窗都不出现。 */
+    val lockScreenEnabled: Flow<Boolean> = prefs.map { it[KEY_LOCK_SCREEN] ?: true }
+
+    /** 锁屏悬浮窗（默认开）：需要「显示在其他应用上层」权限，否则只能退化成通知。 */
+    val lockScreenOverlay: Flow<Boolean> = prefs.map { it[KEY_LOCK_SCREEN_OVERLAY] ?: true }
+
+    /** 锁屏通知里显示剩余时间（默认开）。 */
+    val lockScreenNotification: Flow<Boolean> = prefs.map { it[KEY_LOCK_SCREEN_NOTIFY] ?: true }
+
     /** 网格列数：1=单列大表盘，2=两列，3=三列小表盘。 */
     val gridColumns: Flow<Int> = prefs.map {
         (it[KEY_GRID_COLUMNS]?.toIntOrNull() ?: 2).coerceIn(1, 8)
@@ -407,6 +418,18 @@ class SettingsRepo(
     }
 
     /** 开关某一类删除的二次确认（其余保持不变）。 */
+    suspend fun setLockScreenEnabled(enabled: Boolean) {
+        store.edit { it[KEY_LOCK_SCREEN] = enabled }
+    }
+
+    suspend fun setLockScreenOverlay(enabled: Boolean) {
+        store.edit { it[KEY_LOCK_SCREEN_OVERLAY] = enabled }
+    }
+
+    suspend fun setLockScreenNotification(enabled: Boolean) {
+        store.edit { it[KEY_LOCK_SCREEN_NOTIFY] = enabled }
+    }
+
     suspend fun setConfirmTarget(target: ConfirmTarget, enabled: Boolean) {
         store.edit { prefs ->
             val current = decodeConfirmTargets(prefs[KEY_CONFIRM_TARGETS])
@@ -441,6 +464,9 @@ class SettingsRepo(
         private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         private val KEY_CONFIRM_DELETE = booleanPreferencesKey("confirm_before_delete")
         private val KEY_CONFIRM_TARGETS = stringPreferencesKey("delete_confirm_targets")
+        private val KEY_LOCK_SCREEN = booleanPreferencesKey("lock_screen_enabled")
+        private val KEY_LOCK_SCREEN_OVERLAY = booleanPreferencesKey("lock_screen_overlay")
+        private val KEY_LOCK_SCREEN_NOTIFY = booleanPreferencesKey("lock_screen_notification")
     private val KEY_NOTIFICATION = booleanPreferencesKey("notification_enabled")
         private val KEY_GRID_COLUMNS = stringPreferencesKey("grid_columns")
         private val KEY_FLASH_INTERVAL = stringPreferencesKey("flash_interval_millis")
