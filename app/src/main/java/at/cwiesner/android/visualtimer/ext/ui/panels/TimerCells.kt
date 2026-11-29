@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.domain.DIAL_MAX_DRAG_MINUTES
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -162,7 +163,7 @@ internal fun TimerCell(
                         running = running,
                         onDurationChange = null,
                         modifier = Modifier.fillMaxSize(),
-                        maxMinutes = 60,
+                        maxMinutes = DIAL_MAX_DRAG_MINUTES,
                         centerFontSize = 20f,
                         thresholdMinutes = thresholdMinutes,
                         thresholdColors = thresholdColors,
@@ -449,7 +450,7 @@ internal fun TimerList(
                         running = running,
                         onDurationChange = null,
                         modifier = Modifier.width(52.dp),
-                        maxMinutes = 60,
+                        maxMinutes = DIAL_MAX_DRAG_MINUTES,
                         centerFontSize = 14f,
                         innerDial = false,
                         // 跟随设置（原来是写死的 Fraction + 4 份，导致设置改了这里不变）

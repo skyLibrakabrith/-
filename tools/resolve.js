@@ -52,7 +52,7 @@ function parseImport(line) {
 // 现在允许 `fun` 后面先有一个可选的 `接收者.`（支持泛型接收者如 `List<T>.`），
 // 再抓真正的函数名。
 const declRe =
-  /^(?:@\w+\s*)?(?:(?:public|internal|private|abstract|open|sealed|data|enum|inline|suspend|annotation|value|fun)\s+)*(fun|class|interface|object|val|var|typealias)\s+(?:<[^>]*>\s*)?(?:[\w.<>,?*]+\.)?([A-Za-z_]\w*)/;
+  /^(?:@\w+\s*)?(?:(?:public|internal|private|abstract|open|sealed|data|enum|inline|suspend|annotation|value|const|fun)\s+)*(fun|class|interface|object|val|var|typealias)\s+(?:<[^>]*>\s*)?(?:[\w.<>,?*]+\.)?([A-Za-z_]\w*)/;
 
 function collect(decls, src) {
   const lines = src.split('\n');
@@ -144,6 +144,14 @@ function selfTest() {
   const decls = new Map();
   collect(decls, 'package at.cwiesner.android.visualtimer.ext.probe\n\nclass Exists\n\nobject Pack\n');
   collect(decls, 'package at.cwiesner.android.visualtimer.ext.data\n\nclass TimerItem\n');
+  // 顶层 `const val` / 顶层 `val`：旧版 declRe 的修饰符列表里没有 `const`，
+  // 于是 `const val FOO = 1` 这类声明对工具**完全不可见** ——
+  // 任何 `import ...FOO` 都会被误报成 BROKEN（Kotlin 编译是通过的）。
+  // 真实案例：domain/DialFractions.kt 的 `DIAL_MAX_DRAG_MINUTES`。
+  collect(
+    decls,
+    'package at.cwiesner.android.visualtimer.ext.domain\n\nconst val TOP_CONST: Int = 1\n\nval TOP_VAL: Int = 2\n',
+  );
   const P = 'at.cwiesner.android.visualtimer.ext';
   const cases = [
     [`import ${P}.probe.Exists`, true],
@@ -156,6 +164,10 @@ function selfTest() {
     // 顶层包（ext 本身）：旧版 `i >= 4` 的循环根本走不到 i=4 以下，这类 import 从来没被检查过
     [`import ${P}.ExtApplication`, false],
     [`import ${P}.data.TimerItem`, true],                // 对照组：干净的要放过
+    // `const val` / 顶层 `val` 必须能被索引到（旧版漏掉 `const` → 误报 BROKEN）
+    [`import ${P}.domain.TOP_CONST`, true],
+    [`import ${P}.domain.TOP_VAL`, true],
+    [`import ${P}.domain.MISSING_CONST`, false],         // 对照组：真不存在的仍要报
   ];
   let pass = 0, fail = 0;
   for (const [line, shouldOk] of cases) {

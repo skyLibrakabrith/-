@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.domain.DIAL_MAX_DRAG_MINUTES
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -241,7 +242,7 @@ fun TimerFocusScreen(
                     onDurationCommit(d)
                 },
                 modifier = Modifier.fillMaxSize(),
-                maxMinutes = 60,
+                maxMinutes = DIAL_MAX_DRAG_MINUTES,
                 stepMinutes = 0.5f,
                 centerFontSize = 56f,
                 showCenterText = false,

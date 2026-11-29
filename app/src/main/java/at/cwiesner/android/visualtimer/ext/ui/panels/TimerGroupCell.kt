@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.domain.DIAL_MAX_DRAG_MINUTES
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,7 +104,7 @@ fun TimerGroupCell(
                                                     running = runtimeById[timer.id]?.running == true,
                                                     onDurationChange = null,
                                                     modifier = Modifier.fillMaxSize(),
-                                                    maxMinutes = 60,
+                                                    maxMinutes = DIAL_MAX_DRAG_MINUTES,
                                                     centerFontSize = 10f,
                                                     innerDial = false,
                                                     colorMode = colorMode,

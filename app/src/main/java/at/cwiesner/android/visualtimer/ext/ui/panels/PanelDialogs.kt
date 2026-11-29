@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.domain.DIAL_MAX_DRAG_MINUTES
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -229,7 +230,7 @@ fun TimerEditDialog(
                             running = false,
                             onDurationChange = { duration = it },
                             modifier = Modifier.fillMaxWidth(),
-                            maxMinutes = 60,
+                            maxMinutes = DIAL_MAX_DRAG_MINUTES,
                             stepMinutes = 0.5f,
                         )
                     }

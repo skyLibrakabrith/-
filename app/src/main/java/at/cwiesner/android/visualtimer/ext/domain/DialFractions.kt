@@ -53,3 +53,16 @@ fun dialInnerFraction(elapsedOrRemaining: Long, totalMillis: Long): Float {
 
 /** 正计时外圈一圈的时长。 */
 const val STOPWATCH_RING_MILLIS: Long = 30 * 60_000L
+
+/**
+ * 表盘拖拽能设定的**最长时长（分钟）**。
+ *
+ * 这个值原来以 `maxMinutes = 60` 的形式**散落在 5 个文件里各写一遍**
+ * （`PanelDialogs` / `TimerCells`×2 / `TimerFocusScreen` / `TimerGroupCell`）——
+ * 正是架构评审 §2.8 说的"时长上限三套口径"。改一处忘一处，
+ * 就会出现「某个入口能拖到 90 分钟、另一个只到 60」这种不一致。
+ *
+ * 注意它只约束**拖拽/滚轮的量程**，不约束计时器已有的时长：
+ * 一个 2 小时的计时器照样按比例画盘面（进度是比值，与量程无关）。
+ */
+const val DIAL_MAX_DRAG_MINUTES: Int = 60
