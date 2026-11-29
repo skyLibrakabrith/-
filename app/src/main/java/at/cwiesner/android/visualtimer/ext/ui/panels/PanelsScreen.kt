@@ -50,8 +50,6 @@ import at.cwiesner.android.visualtimer.ext.data.Step
 import at.cwiesner.android.visualtimer.ext.data.StepSequence
 import at.cwiesner.android.visualtimer.ext.data.TimerGroup
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
-import at.cwiesner.android.visualtimer.ext.data.TimerKind
-import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCreator
 import at.cwiesner.android.visualtimer.ext.domain.StepSequenceEngine
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
@@ -1304,30 +1302,22 @@ fun PanelsScreen(
                                 toast("先选一个面板")
                                 return@launch
                             }
-                            val seqId = db.sequenceDao().upsert(
-                                StepSequence(
-                                    name = name,
-                                    panelId = pid,
-                                    sortOrder = (panelSequences.maxOfOrNull { it.sortOrder } ?: -1) + 1,
-                                ),
-                            )
-                            // 批量插入（不要循环 upsertStep：会互相覆盖，见 insertSteps 的注释）
-                            db.sequenceDao().insertSteps(
-                                chosen.mapIndexed { idx, t ->
-                                    Step(
-                                        sequenceId = seqId,
-                                        durationMillis = t.durationMillis,
-                                        label = t.label,
-                                        order = idx,
-                                    )
+                            // 建序列 / 插阶段 / 删原计时器的顺序与理由见
+                            // `PanelsActions.mergeTimersIntoSequence` 的 KDoc。
+                            mergeTimersIntoSequence(
+                                db = db,
+                                panelId = pid,
+                                existingSequences = panelSequences,
+                                timers = chosen,
+                                name = name,
+                                deleteTimer = { tid, panelRef -> deleteTimerRows(tid, panelRef) },
+                                onStepsChanged = {
+                                    selectedIds = emptySet()
+                                    state.refreshSteps()
                                 },
+                                onCreated = { seqId -> editingSequenceId = seqId },
+                                toast = { msg -> toast(msg) },
                             )
-                            // 原计时器被序列取代
-                            chosen.forEach { t -> deleteTimerRows(t.id, removeRefPanelId = pid) }
-                            selectedIds = emptySet()
-                            state.refreshSteps()
-                            toast("已合并 ${chosen.size} 个阶段")
-                            editingSequenceId = seqId
                         }
                     },
                 ) { Text("合并") }
@@ -1508,59 +1498,19 @@ fun PanelsScreen(
             onConfirm = { label, duration, deadlineEpoch, alertProfileId ->
                 editingTimerId = null
                 scope.launch {
-                    // DDL 计时器的类型与截止时刻必须原样保留。
-                    // 之前这里无条件写 kind = Countdown：一旦从列表里编辑一个
-                    // locked 迁移后仍为 false 的旧 DDL，它就静默退化成了普通倒计时。
-                    val keepDeadline = editingTimer.kind == TimerKind.Deadline
-                    db.timerDao().upsert(
-                        editingTimer.copy(
-                            label = label.ifBlank { null },
-                            durationMillis = duration,
-                            alertProfileId = alertProfileId,
-                            kind = if (keepDeadline) TimerKind.Deadline else TimerKind.Countdown,
-                            deadlineEpochMillis = if (keepDeadline) {
-                                editingTimer.deadlineEpochMillis
-                            } else {
-                                deadlineEpoch
-                            },
-                            locked = keepDeadline && editingTimer.locked,
-                        ),
+                    // 落库与运行时同步的细节都在 `PanelsActions.saveEditedTimer` 里 ——
+                    // 界面层只管调用时机。那段逻辑有三个必须保持的规则
+                    // （不 clear 运行时 / DDL 类型与截止时刻原样保留 / 时长变了作废到点结论）。
+                    saveEditedTimer(
+                        db = db,
+                        runner = runner,
+                        timer = editingTimer,
+                        label = label,
+                        durationMillis = duration,
+                        deadlineEpochMillis = deadlineEpoch,
+                        alertProfileId = alertProfileId,
+                        toast = { msg -> toast(msg) },
                     )
-                    // 时长变了：不能直接 clear()。
-                    // 原来无条件 `runner.clear(id)` 把**整条运行时删掉**：
-                    // 正在跑的倒计时归零、正在响的提醒被 acknowledge ——
-                    // 用户只是改了个名字，计时器却被重置了。
-                    // 现在：
-                    // · 运行时不存在 → 什么都不用做（下次 start 会从库里取新值）
-                    // · 时长没变 → 只同步 label（悬浮窗/通知/卡片标题都读运行时）
-                    // · 时长真变了 → 换上新的 total 并作废「到点」结论，
-                    //   但保留 running，正在跑的继续跑
-                    val cur = runner.get(editingTimer.id)
-                    if (cur != null) {
-                        val newDeadline = editingTimer.deadlineEpochMillis
-                        val durationChanged = !keepDeadline && cur.totalMillis != duration
-                        if (keepDeadline && newDeadline != null) {
-                            // DDL：终点由截止时刻决定，运行时里那份 deadlineEpochMillis
-                            // 才是 tick 实际用的值，不同步就还是按旧时刻走
-                            if (cur.deadlineEpochMillis != newDeadline) {
-                                val nowMs = System.currentTimeMillis()
-                                runner.replaceDeadline(editingTimer.id, newDeadline, nowMs)
-                                runner.markLeadsBaseline(
-                                    editingTimer.id,
-                                    (newDeadline - nowMs).coerceAtLeast(0L),
-                                )
-                            }
-                        } else if (durationChanged) {
-                            runner.replaceTotal(editingTimer.id, duration)
-                            // 新的剩余时长下，已经过去的提前提醒档位要立刻标掉，
-                            // 否则第一次 tick 会把一串档位同时触发
-                            runner.markLeadsBaseline(editingTimer.id, duration)
-                        }
-                        runner.updateLabel(editingTimer.id, label.ifBlank { null })
-                        // 提醒配置也可能在这里被改（对话框里有选择器）
-                        runner.updateAlertProfile(editingTimer.id, alertProfileId)
-                    }
-                    toast("已保存：" + label.ifBlank { "未命名" })
                 }
             },
         )
@@ -1585,26 +1535,14 @@ fun PanelsScreen(
                     return@TimerEditDialog
                 }
                 scope.launch {
-                    val timerId = db.timerDao().upsert(
-                        TimerItem(
-                            label = label.ifBlank { null },
-                            durationMillis = duration,
-                            alertProfileId = alertProfileId,
-                            kind = TimerKind.Countdown,
-                        ),
+                    val timerId = createCountdownTimer(
+                        db = db,
+                        panelId = currentPanel.id,
+                        label = label,
+                        durationMillis = duration,
+                        alertProfileId = alertProfileId,
+                        toast = { msg -> toast(msg) },
                     )
-                    val existing = db.panelDao().refsOf(currentPanel.id)
-                    db.panelDao().upsertRefs(
-                        listOf(
-                            PanelTimerRef(
-                                panelId = currentPanel.id,
-                                timerId = timerId,
-                                order = existing.size,
-                            ),
-                        ),
-                    )
-                    toast("已添加：" + (label.ifBlank { "未命名" }) + " · " +
-                        DeadlineCalculator.formatRemaining(duration))
                     Log.d(TAG, "普通计时器已创建 id=" + timerId)
                 }
             },

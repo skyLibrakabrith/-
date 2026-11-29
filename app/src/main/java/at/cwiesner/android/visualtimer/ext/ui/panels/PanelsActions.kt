@@ -1,6 +1,11 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
 import at.cwiesner.android.visualtimer.ext.data.AppDatabase
+import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
+import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
+import at.cwiesner.android.visualtimer.ext.domain.PanelRunner
+import at.cwiesner.android.visualtimer.ext.data.TimerKind
+import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.data.Step
 import at.cwiesner.android.visualtimer.ext.data.StepSequence
 import at.cwiesner.android.visualtimer.ext.data.saveAndGetId
@@ -96,4 +101,162 @@ internal suspend fun saveSequenceWithSteps(
 
     toast("序列「" + name + "」已保存，" + stepDrafts.size + " 个阶段")
     return seqId
+}
+
+/**
+ * 保存「编辑已有计时器」对话框的结果：写库 → 同步运行时 → toast。
+ *
+ * ## 为什么这里不能 `runner.clear()`
+ *
+ * 原来无条件 `runner.clear(id)` 把**整条运行时删掉**：正在跑的倒计时归零、
+ * 正在响的提醒被 acknowledge —— 用户只是改了个名字，计时器却被重置了。
+ *
+ * 现在按情况处理：
+ * - 运行时不存在 → 什么都不用做（下次 start 会从库里取新值）
+ * - 时长没变 → 只同步 label / alertProfileId（悬浮窗、通知、卡片标题都读运行时）
+ * - 时长真变了 → 换上新的 total 并作废「到点」结论，但**保留 running**
+ *
+ * ## DDL 的类型与截止时刻必须原样保留
+ *
+ * 之前这里无条件写 `kind = Countdown`：一旦从列表里编辑一个「locked 迁移后
+ * 仍为 false」的旧 DDL，它就静默退化成了普通倒计时。
+ */
+internal suspend fun saveEditedTimer(
+    db: AppDatabase,
+    runner: PanelRunner,
+    timer: TimerItem,
+    label: String,
+    durationMillis: Long,
+    deadlineEpochMillis: Long?,
+    alertProfileId: Long?,
+    toast: (String) -> Unit,
+) {
+    val keepDeadline = timer.kind == TimerKind.Deadline
+    db.timerDao().upsert(
+        timer.copy(
+            label = label.ifBlank { null },
+            durationMillis = durationMillis,
+            alertProfileId = alertProfileId,
+            kind = if (keepDeadline) TimerKind.Deadline else TimerKind.Countdown,
+            deadlineEpochMillis = if (keepDeadline) timer.deadlineEpochMillis else deadlineEpochMillis,
+            locked = keepDeadline && timer.locked,
+        ),
+    )
+
+    val cur = runner.get(timer.id)
+    if (cur != null) {
+        val newDeadline = timer.deadlineEpochMillis
+        val durationChanged = !keepDeadline && cur.totalMillis != durationMillis
+        if (keepDeadline && newDeadline != null) {
+            // DDL：终点由截止时刻决定，运行时里那份 deadlineEpochMillis
+            // 才是 tick 实际用的值，不同步就还是按旧时刻走
+            if (cur.deadlineEpochMillis != newDeadline) {
+                val nowMs = System.currentTimeMillis()
+                runner.replaceDeadline(timer.id, newDeadline, nowMs)
+                runner.markLeadsBaseline(timer.id, (newDeadline - nowMs).coerceAtLeast(0L))
+            }
+        } else if (durationChanged) {
+            runner.replaceTotal(timer.id, durationMillis)
+            // 新的剩余时长下，已经过去的提前提醒档位要立刻标掉，
+            // 否则第一次 tick 会把一串档位同时触发
+            runner.markLeadsBaseline(timer.id, durationMillis)
+        }
+        runner.updateLabel(timer.id, label.ifBlank { null })
+        // 提醒配置也可能在这里被改（对话框里有选择器）
+        runner.updateAlertProfile(timer.id, alertProfileId)
+    }
+
+    toast("已保存：" + label.ifBlank { "未命名" })
+}
+
+/**
+ * 面板页「新建普通计时器」：落库 → 挂到当前面板末尾 → toast。
+ *
+ * 只处理**普通倒计时**。DDL 的两步流程（先选截止时刻、再选提前提醒）
+ * 在 `pendingDeadline` 分支里，不经过这里。
+ *
+ * @return 新建的计时器 id
+ */
+internal suspend fun createCountdownTimer(
+    db: AppDatabase,
+    panelId: Long,
+    label: String,
+    durationMillis: Long,
+    alertProfileId: Long?,
+    toast: (String) -> Unit,
+): Long {
+    val timerId = db.timerDao().upsert(
+        TimerItem(
+            label = label.ifBlank { null },
+            durationMillis = durationMillis,
+            alertProfileId = alertProfileId,
+            kind = TimerKind.Countdown,
+        ),
+    )
+    val existing = db.panelDao().refsOf(panelId)
+    db.panelDao().upsertRefs(
+        listOf(
+            PanelTimerRef(panelId = panelId, timerId = timerId, order = existing.size),
+        ),
+    )
+    toast(
+        "已添加：" + (label.ifBlank { "未命名" }) + " · " +
+            DeadlineCalculator.formatRemaining(durationMillis),
+    )
+    return timerId
+}
+
+/**
+ * 把选中的计时器合并成一个新序列（每个计时器 → 一个阶段）。
+ *
+ * ## 顺序不能换
+ *
+ * 1. 先建序列与阶段
+ * 2. **再**删除原计时器（`deleteTimer`）
+ * 3. 最后刷新步骤、清空选中、打开新序列
+ *
+ * 先删会让 `chosen` 里的 `durationMillis` / `label` 失效（它们从计时器读）。
+ *
+ * ## 为什么用 `insertSteps` 而不是循环 `upsertStep`
+ *
+ * `Step.id` 默认 0，循环 upsert 会互相覆盖，最后只剩一个阶段。
+ *
+ * @param deleteTimer 删一条计时器（含级联清理与归档），由调用方提供 ——
+ *   它是 `PanelsScreen` 里的局部 `suspend fun`，捕获了运行时与归档器。
+ * @param onStepsChanged 步骤落库后的刷新信号（重读 steps 表）
+ * @param onCreated 新序列建好后回调（调用方用它打开编辑器）
+ */
+internal suspend fun mergeTimersIntoSequence(
+    db: AppDatabase,
+    panelId: Long,
+    existingSequences: List<StepSequence>,
+    timers: List<TimerItem>,
+    name: String,
+    deleteTimer: suspend (Long, Long?) -> Unit,
+    onStepsChanged: () -> Unit,
+    onCreated: (Long) -> Unit,
+    toast: (String) -> Unit,
+) {
+    val seqId = db.sequenceDao().upsert(
+        StepSequence(
+            name = name,
+            panelId = panelId,
+            sortOrder = (existingSequences.maxOfOrNull { it.sortOrder } ?: -1) + 1,
+        ),
+    )
+    db.sequenceDao().insertSteps(
+        timers.mapIndexed { idx, t ->
+            Step(
+                sequenceId = seqId,
+                durationMillis = t.durationMillis,
+                label = t.label,
+                order = idx,
+            )
+        },
+    )
+    // 原计时器被序列取代（必须在读取完它们的时长/名字之后）
+    timers.forEach { t -> deleteTimer(t.id, panelId) }
+    onStepsChanged()
+    toast("已合并 ${timers.size} 个阶段")
+    onCreated(seqId)
 }
