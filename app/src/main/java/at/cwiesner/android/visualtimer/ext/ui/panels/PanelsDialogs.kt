@@ -399,3 +399,24 @@ internal fun NewTimerDialog(
         onConfirm = onConfirm,
     )
 }
+
+/**
+ * DDL 两步流程的**第二步**：选提前提醒档位。
+ *
+ * 第一步（选截止时刻）由 [NewTimerDialog] 或菜单入口完成；选了截止时刻后
+ * 调用方写 `pendingDeadline`，随后渲染本对话框。
+ */
+@Composable
+internal fun DdlLeadTimeOverlay(
+    deadlineEpochMillis: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (List<Long>) -> Unit,
+) {
+    if (deadlineEpochMillis == null) return
+    val remaining = (deadlineEpochMillis - System.currentTimeMillis()).coerceAtLeast(1000L)
+    DeadlineLeadTimeDialog(
+        remainingMillis = remaining,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
+    )
+}

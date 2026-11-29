@@ -5,6 +5,7 @@ import at.cwiesner.android.visualtimer.ext.data.AlertProfile
 import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
 import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
+import at.cwiesner.android.visualtimer.ext.domain.DeadlineCreator
 import at.cwiesner.android.visualtimer.ext.domain.PanelRunner
 import at.cwiesner.android.visualtimer.ext.domain.TimerRuntime
 import at.cwiesner.android.visualtimer.ext.domain.SessionArchiver
@@ -463,4 +464,42 @@ internal suspend fun setTimerAlertProfile(
     runner.updateAlertProfile(timer.id, profileId)
     val name = profiles.firstOrNull { it.id == profileId }?.name ?: "默认"
     toast("提醒已设为：" + name)
+}
+
+/**
+ * 面板页 DDL 两步流程的**第二步**：按选好的提前提醒档位真正落库并开始计时。
+ *
+ * 实际写库（locked=true → 挂面板 → `startUntil` → 提醒行 → `attachLeadMinutes`
+ * → `markLeadsBaseline`）全在 `DeadlineCreator.createDeadline` ——
+ * 首页「创建 DDL」也走同一份实现，两个入口不会各自分叉。
+ *
+ * 这里只保留面板页特有的部分：取 `now`、以及**用户可见的 toast 文案**。
+ *
+ * @param leads 提前提醒档位（分钟）；空表示不设提醒
+ */
+internal suspend fun createDdlWithLeads(
+    db: AppDatabase,
+    runner: PanelRunner,
+    panelId: Long,
+    label: String,
+    deadlineAt: Long,
+    alertProfileId: Long?,
+    leads: List<Long>,
+    toast: (String) -> Unit,
+) {
+    DeadlineCreator.createDeadline(
+        db = db,
+        runner = runner,
+        panelId = panelId,
+        label = label,
+        deadlineAt = deadlineAt,
+        leads = leads,
+        alertProfileId = alertProfileId,
+        now = System.currentTimeMillis(),
+    )
+    // 保留原来的 toast 文案：用户可见行为不变
+    toast(
+        if (leads.isEmpty()) "DDL 已创建并开始计时（未设提前提醒）"
+        else "DDL 已创建并开始计时，${leads.size} 个提前提醒",
+    )
 }

@@ -46,7 +46,6 @@ import at.cwiesner.android.visualtimer.ext.data.Step
 import at.cwiesner.android.visualtimer.ext.data.StepSequence
 import at.cwiesner.android.visualtimer.ext.data.TimerGroup
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
-import at.cwiesner.android.visualtimer.ext.domain.DeadlineCreator
 import at.cwiesner.android.visualtimer.ext.domain.StepSequenceEngine
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceFocusScreen
@@ -1406,81 +1405,36 @@ fun PanelsScreen(
     // 走到这里的流程：`pendingDeadline` 被赋值（本轮已无面板页入口，
     // 但保留这段是因为 PendingDeadline 类型与 commitDeadline 仍被其它路径使用）。
     val pending = pendingDeadline
-    if (pending != null) {
-        val now = System.currentTimeMillis()
-        val remaining = (pending.deadlineEpochMillis - now).coerceAtLeast(1000L)
-
-        /**
-         * 真正落库 + 挂到面板 + 自动开始 + 登记提前提醒。
-         *
-         * 参数全部显式传入（pid / 截止时刻 / 名称），不依赖捕获的 Composable 局部变量 ——
-         * 这个 lambda 可能在下一次重组后执行，捕获到的 `currentPanel` 等值可能已经过期。
-         *
-         * ## 为什么改成委托
-         *
-         * 这个函数原来的实现体（写库 locked=true → upsertRefs → startUntil →
-         * clearTimer + upsertAll 提醒行 → 回读 forTimer → attachLeadMinutes →
-         * markLeadsBaseline）已被逐行搬到 `DeadlineCreator.createDeadline`。
-         * 原因：首页 `HomeScreen` 的「创建 DDL」按钮走的是另一套 `createTimer()`，
-         * 那套只写了 kind 和 deadlineEpochMillis，漏了 locked / startUntil /
-         * 提醒落库这三件事（后果分别是「DDL 可被编辑」「创建后不自动开始」
-         * 「永远不会有提醒」）。而首页是底部导航第一个 tab、默认落地页，
-         * 这条有缺陷的路径反而最常被走到。
-         *
-         * 抽成共享函数后两个入口共用同一份实现，就不会再各自分叉。
-         * 这里只保留本界面特有的部分：拿 `db` / `runner`、取 now、以及 toast 文案。
-         */
-        suspend fun commitDeadline(
-            panelId: Long,
-            label: String,
-            deadlineAt: Long,
-            leads: List<Long>,
-            alertProfileId: Long?,
-        ) {
-            DeadlineCreator.createDeadline(
-                db = db,
-                runner = runner,
-                panelId = panelId,
-                label = label,
-                deadlineAt = deadlineAt,
-                leads = leads,
-                alertProfileId = alertProfileId,
-                now = System.currentTimeMillis(),
-            )
-            // 保留原来的 toast 文案：用户可见行为不变
-            toast(
-                if (leads.isEmpty()) "DDL 已创建并开始计时（未设提前提醒）"
-                else "DDL 已创建并开始计时，${leads.size} 个提前提醒",
-            )
-        }
-
-        // 在组合期把当前面板 id 取出来，传给上面的函数
-        val panelId = currentPanel?.id
-
-        DeadlineLeadTimeDialog(
-            remainingMillis = remaining,
-            onDismiss = { pendingDeadline = null },
-            onConfirm = { leads ->
-                pendingDeadline = null
-                if (panelId == null) {
-                    toast("先选一个面板")
-                } else {
-                    scope.launch {
-                        // 两条入口（菜单「新建截止时刻」/「加计时器 → 截止时刻」）
-                        // 在这里汇流：落库与提前提醒写入都只发生在 commitDeadline 内部，
-                        // 所以提醒行一定带着正确的 timerId，不需要事后再靠内容匹配补写。
-                        commitDeadline(
-                            panelId = panelId,
-                            label = pending.label,
-                            deadlineAt = pending.deadlineEpochMillis,
-                            leads = leads,
-                            alertProfileId = pending.alertProfileId,
-                        )
-                    }
+    // 在组合期把「当前面板」与 pending 的快照取出来：
+    // 下面的 lambda 可能在下一次重组后才执行，届时这些值可能已经变了。
+    val panelIdForDdl = currentPanel?.id
+    val pendingSnapshot = pending
+    DdlLeadTimeOverlay(
+        deadlineEpochMillis = pendingSnapshot?.deadlineEpochMillis,
+        onDismiss = { pendingDeadline = null },
+        onConfirm = { leads ->
+            pendingDeadline = null
+            if (panelIdForDdl == null) {
+                toast("先选一个面板")
+            } else if (pendingSnapshot != null) {
+                scope.launch {
+                    // 两条入口（菜单「新建截止时刻」/「加计时器 → 截止时刻」）
+                    // 在这里汇流：落库与提前提醒写入都只发生在 createDdlWithLeads 内部，
+                    // 所以提醒行一定带着正确的 timerId，不需要事后再靠内容匹配补写。
+                    createDdlWithLeads(
+                        db = db,
+                        runner = runner,
+                        panelId = panelIdForDdl,
+                        label = pendingSnapshot.label,
+                        deadlineAt = pendingSnapshot.deadlineEpochMillis,
+                        alertProfileId = pendingSnapshot.alertProfileId,
+                        leads = leads,
+                        toast = { msg -> toast(msg) },
+                    )
                 }
-            },
-        )
-    }
+            }
+        },
+    )
 }
 
 /**
