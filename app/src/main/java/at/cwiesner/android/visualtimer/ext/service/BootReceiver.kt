@@ -54,7 +54,7 @@ class BootReceiver : BroadcastReceiver() {
                             triggerAtMillis = now + snap.remainingMillis,
                         )
                         scheduled++
-                    }
+                    }.onFailure { Log.w(TAG, "重建 timer=${snap.timerId} 的闹钟失败", it) }
                 }
                 Log.i(TAG, "开机重建完成：$scheduled 个闹钟")
             } catch (e: Exception) {

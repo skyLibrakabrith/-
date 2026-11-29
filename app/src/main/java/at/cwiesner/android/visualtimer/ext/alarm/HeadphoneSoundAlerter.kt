@@ -109,6 +109,7 @@ class HeadphoneSoundAlerter(private val context: Context) {
     }
 
     fun stop() {
+        // 释放路径刻意静默：对象已在销毁中，失败无可补救
         runCatching { player?.stop() }
         release()
     }

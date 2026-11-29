@@ -235,6 +235,8 @@ class TimerOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     params.x = initialX + (event.rawX - offsetX).toInt()
                     params.y = initialY + (event.rawY - offsetY).toInt()
+                    // 拖拽中的布局更新刻意静默（同 SequenceOverlayService）：
+                    // 失败只丢一帧位置，抬手时的最终写入才是权威值。
                     runCatching { windowManager.updateViewLayout(view, params) }
                     true
                 }

@@ -38,9 +38,11 @@ class TimerAlarmReceiver : BroadcastReceiver() {
 
         // 2) 让进程活着，震动循环才有机会跑
         runCatching { KeepAliveService.start(context, "计时到点") }
+            .onFailure { Log.w(TAG, "到点后启动保活失败（震动可能跑不完）", it) }
 
         // 3) 通知应用内的运行时：它被叫起来了，重新落一次快照
         runCatching { app.panelRunner.requestSnapshotNow() }
+            .onFailure { Log.w(TAG, "到点后落快照失败", it) }
     }
 
     companion object {

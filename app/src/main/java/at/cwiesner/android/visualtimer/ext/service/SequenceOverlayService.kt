@@ -211,6 +211,8 @@ class SequenceOverlayService : Service() {
                     if (dragging) {
                         params.x = initialX + dx.toInt()
                         params.y = initialY + dy.toInt()
+                        // 拖拽中的布局更新刻意静默：一次失败（位置越界等）
+                        // 不影响最终结果，抬手时会用最终坐标再写一次。
                         runCatching { windowManager.updateViewLayout(view, params) }
                             .onFailure { Log.w(TAG, "updateViewLayout 失败", it) }
                     }

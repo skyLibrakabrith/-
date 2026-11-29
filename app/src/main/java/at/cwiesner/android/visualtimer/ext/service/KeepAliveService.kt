@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
@@ -74,6 +75,7 @@ class KeepAliveService : Service() {
     }
 
     companion object {
+        private const val TAG = "KeepAliveService"
         private const val CHANNEL_ID = "timer_keepalive"
         private const val NOTIFICATION_ID = 1001
         private const val EXTRA_TEXT = "text"
@@ -89,17 +91,19 @@ class KeepAliveService : Service() {
             val i = Intent(context, KeepAliveService::class.java).apply {
                 putExtra(EXTRA_TEXT, text)
             }
+            // 启动失败 = 保活静默失效（用户以为在保活，实际没有），必须留痕
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(i)
                 } else {
                     context.startService(i)
                 }
-            }
+            }.onFailure { Log.w(TAG, "启动保活服务失败", it) }
         }
 
         fun stop(context: Context) {
             runCatching { context.stopService(Intent(context, KeepAliveService::class.java)) }
+                .onFailure { Log.w(TAG, "停止保活服务失败", it) }
         }
     }
 }

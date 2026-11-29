@@ -139,6 +139,9 @@ class TorchAlerter(private val context: Context) {
     }
 
     private fun setTorch(id: String, on: Boolean) {
+        // 手电筒刻意静默：很多机型的相机被占用时会抛
+        // CameraAccessException，那是**预期内**的（用户正在拍照），
+        // 打日志只会在每次到点时刷一行噪声。
         runCatching { manager?.setTorchMode(id, on) }
     }
 }

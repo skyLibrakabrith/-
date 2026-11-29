@@ -10,6 +10,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.util.Log
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -182,7 +183,10 @@ class AlertOverlayService : Service() {
         }
 
         root = card
+        // 挂不上去的直接后果是「到点了什么都不显示」，必须留痕
+        // （最常见原因：悬浮窗权限被用户撤销）。
         runCatching { windowManager.addView(card, params) }
+            .onFailure { Log.e(TAG, "到点卡片 addView 失败（悬浮窗权限被撤销？）", it) }
     }
 
     /**
@@ -201,6 +205,8 @@ class AlertOverlayService : Service() {
      * **立刻 removeView（卡片马上消失）**、**再 stopSelf()**。
      */
     private fun dismissAndStop() {
+        // 收尾路径刻意静默：失败也只影响"已经要消失的东西"，
+        // 打日志只会在正常关闭时制造噪声。
         runCatching { removeOverlay() }
         runCatching { stopSelf() }
     }
@@ -289,6 +295,7 @@ class AlertOverlayService : Service() {
         val i = packageManager.getLaunchIntentForPackage(packageName) ?: return
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { startActivity(i) }
+            .onFailure { Log.w(TAG, "打开应用失败", it) }
     }
 
     // ---------------- 通知 ----------------
@@ -313,6 +320,7 @@ class AlertOverlayService : Service() {
         )
 
     companion object {
+        private const val TAG = "AlertOverlay"
         private const val CHANNEL_ID = "alert_flash"
         private const val NOTIFICATION_ID = 2003
         private val COLOR_CARD_FLASH = Color.parseColor("#FFF2F2F2")
