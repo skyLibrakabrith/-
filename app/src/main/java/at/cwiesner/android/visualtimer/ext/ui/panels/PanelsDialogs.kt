@@ -10,10 +10,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import at.cwiesner.android.visualtimer.ext.data.AlertProfile
+import at.cwiesner.android.visualtimer.ext.ui.sequences.StepDraft
+import at.cwiesner.android.visualtimer.ext.llm.TodoGroup
+import at.cwiesner.android.visualtimer.ext.domain.TimerRuntime
+import at.cwiesner.android.visualtimer.ext.data.TimerGroup
+import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
+import at.cwiesner.android.visualtimer.ext.data.GroupMember
 import at.cwiesner.android.visualtimer.ext.data.Panel
 import at.cwiesner.android.visualtimer.ext.data.StepSequence
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.ui.common.ConfirmDeleteDialog
+import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewDialog
+import at.cwiesner.android.visualtimer.ext.ui.common.AiCompileDialog
 
 /**
  * 面板页上那些**独立小对话框**。
@@ -130,5 +138,117 @@ internal fun TimerAlertPickerOverlay(
         selectedId = timer.alertProfileId,
         onDismiss = onDismiss,
         onSelect = { profileId -> onSelect(timer, profileId) },
+    )
+}
+
+/**
+ * 组编辑器（长按组卡片进入）。
+ *
+ * `occupiedBy`（某个计时器已被哪些**其他**组占用）在内部算：
+ * 它只依赖 `allGroupMembers` + `groups`，留在调用点会让那 10 行 `remember` 无处安放。
+ */
+@Composable
+internal fun GroupEditorOverlay(
+    group: TimerGroup?,
+    allGroupMembers: List<GroupMember>,
+    groups: List<TimerGroup>,
+    candidateTimers: List<TimerItem>,
+    memberIds: Set<Long>,
+    onDismiss: () -> Unit,
+    onSave: (TimerGroup, String, Set<Long>) -> Unit,
+    onDelete: (TimerGroup) -> Unit,
+) {
+    if (group == null) return
+    val occupied = remember(allGroupMembers, groups, group.id) {
+        val nameById = groups.associate { it.id to it.name }
+        val map = mutableMapOf<Long, String>()
+        allGroupMembers.forEach { m ->
+            if (m.groupId != group.id) {
+                nameById[m.groupId]?.let { map[m.timerId] = it }
+            }
+        }
+        map
+    }
+    GroupEditorDialog(
+        group = group,
+        candidateTimers = candidateTimers,
+        memberIds = memberIds,
+        occupiedBy = occupied,
+        onDismiss = onDismiss,
+        onSave = { gname, ids -> onSave(group, gname, ids) },
+        onDelete = { onDelete(group) },
+    )
+}
+
+/**
+ * 面板管理对话框。
+ *
+ * 每个面板的 (成员数, 运行中数) 在内部算 —— 只依赖 `allRefs` + `runtimeMap`。
+ */
+@Composable
+internal fun PanelManagerOverlay(
+    visible: Boolean,
+    panels: List<Panel>,
+    allRefs: List<PanelTimerRef>,
+    runtimeMap: Map<Long, TimerRuntime>,
+    onDismiss: () -> Unit,
+    onOpen: (Panel) -> Unit,
+    onEdit: (Panel) -> Unit,
+    onCreate: (String) -> Unit,
+    onRename: (Panel, String) -> Unit,
+    onDelete: (Panel) -> Unit,
+) {
+    if (!visible) return
+    val counts = remember(allRefs, runtimeMap) {
+        allRefs.groupBy { it.panelId }.mapValues { (_, refs) ->
+            refs.size to refs.count { runtimeMap[it.timerId]?.running == true }
+        }
+    }
+    PanelManagerDialog(
+        panels = panels,
+        counts = counts,
+        onDismiss = onDismiss,
+        onOpen = onOpen,
+        onEdit = onEdit,
+        onCreate = onCreate,
+        onRename = onRename,
+        onDelete = onDelete,
+    )
+}
+
+/**
+ * AI 编译器第 1 步：碎片念头 → 阶段草稿。
+ *
+ * 三步流程：拆（只给标题/难度/背景）→ 排（用户调顺序）→ 估（对最终顺序估时）。
+ * **必须先排再估**：顺序变化会让时长完全不同（先查资料再写 vs 先写再补资料，摩擦差很多）。
+ */
+@Composable
+internal fun AiCompileOverlay(
+    visible: Boolean,
+    panelId: Long?,
+    onDismiss: () -> Unit,
+    onApply: (List<TodoGroup>) -> Unit,
+) {
+    if (!visible) return
+    AiCompileDialog(
+        onDismiss = onDismiss,
+        // 草稿按面板分开存：没点「整理」就退出，下次打开原样恢复
+        panelId = panelId,
+        onApply = onApply,
+    )
+}
+
+/** AI 编译器第 2/3 步：排序 + 估时确认。 */
+@Composable
+internal fun CompileReviewOverlay(
+    groups: List<TodoGroup>?,
+    onDismiss: () -> Unit,
+    onConfirm: (List<StepDraft>) -> Unit,
+) {
+    if (groups == null) return
+    CompileReviewDialog(
+        groups = groups,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
     )
 }

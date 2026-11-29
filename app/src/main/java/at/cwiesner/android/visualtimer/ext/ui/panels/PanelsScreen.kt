@@ -53,9 +53,7 @@ import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCreator
 import at.cwiesner.android.visualtimer.ext.domain.StepSequenceEngine
 import at.cwiesner.android.visualtimer.ext.ui.ExtColors
-import at.cwiesner.android.visualtimer.ext.ui.common.AiCompileDialog
 import at.cwiesner.android.visualtimer.ext.ui.common.AiSplitDialog
-import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewDialog
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceEditorScreen
 import at.cwiesner.android.visualtimer.ext.ui.sequences.SequenceFocusScreen
 import kotlinx.coroutines.CancellationException
@@ -1009,95 +1007,76 @@ fun PanelsScreen(
 
     // ---- 组编辑（长按组卡片进入）----
     val editingGroup = editingGroupId?.let { gid -> groups.firstOrNull { it.id == gid } }
-    if (editingGroup != null) {
-        val occupied = remember(allGroupMembers, groups) {
-            val nameById = groups.associate { it.id to it.name }
-            val map = mutableMapOf<Long, String>()
-            allGroupMembers.forEach { m ->
-                if (m.groupId != editingGroup.id) {
-                    nameById[m.groupId]?.let { map[m.timerId] = it }
-                }
+    GroupEditorOverlay(
+        group = editingGroup,
+        allGroupMembers = allGroupMembers,
+        groups = groups,
+        candidateTimers = timers,
+        memberIds = editingGroup?.let { groupMembersMap[it.id].orEmpty().toSet() } ?: emptySet(),
+        onDismiss = { editingGroupId = null },
+        onSave = { group, gname, ids ->
+            editingGroupId = null
+            scope.launch {
+                db.groupDao().upsertGroup(group.copy(name = gname))
+                db.groupDao().clearMembers(group.id)
+                db.groupDao().upsertMembers(
+                    ids.mapIndexed { idx, tid -> GroupMember(group.id, tid, idx) },
+                )
+                toast("组「" + gname + "」已保存，" + ids.size + " 个成员")
             }
-            map
-        }
-        GroupEditorDialog(
-            group = editingGroup,
-            candidateTimers = timers,
-            memberIds = groupMembersMap[editingGroup.id].orEmpty().toSet(),
-            occupiedBy = occupied,
-            onDismiss = { editingGroupId = null },
-            onSave = { gname, ids ->
-                editingGroupId = null
-                scope.launch {
-                    db.groupDao().upsertGroup(editingGroup.copy(name = gname))
-                    db.groupDao().clearMembers(editingGroup.id)
-                    db.groupDao().upsertMembers(
-                        ids.mapIndexed { idx, tid ->
-                            GroupMember(editingGroup.id, tid, idx)
-                        },
-                    )
-                    toast("组「" + gname + "」已保存，" + ids.size + " 个成员")
-                }
-            },
-            onDelete = {
-                editingGroupId = null
-                scope.launch {
-                    db.groupDao().clearMembers(editingGroup.id)
-                    db.groupDao().deleteGroup(editingGroup.id)
-                    toast("已删除组「" + editingGroup.name + "」")
-                }
-            },
-        )
-    }
+        },
+        onDelete = { group ->
+            editingGroupId = null
+            scope.launch {
+                db.groupDao().clearMembers(group.id)
+                db.groupDao().deleteGroup(group.id)
+                toast("已删除组「" + group.name + "」")
+            }
+        },
+    )
 
-    if (showPanelManager) {
-        // 每个面板的 (成员数, 运行中数)
-        val counts = remember(allRefs, runtimeMap) {
-            allRefs.groupBy { it.panelId }.mapValues { (_, refs) ->
-                refs.size to refs.count { runtimeMap[it.timerId]?.running == true }
+    PanelManagerOverlay(
+        visible = showPanelManager,
+        panels = panels,
+        allRefs = allRefs,
+        runtimeMap = runtimeMap,
+        onDismiss = { showPanelManager = false },
+        onOpen = { opened ->
+            val idx = panels.indexOfFirst { it.id == opened.id }
+            if (idx >= 0) state.setSelectedPanel(idx)
+            showPanelManager = false
+        },
+        onEdit = { target ->
+            // 从管理列表直接进该面板的编辑器
+            val idx = panels.indexOfFirst { it.id == target.id }
+            if (idx >= 0) state.setSelectedPanel(idx)
+            showPanelManager = false
+            showPanelEditor = true
+        },
+        onCreate = { name ->
+            scope.launch {
+                db.panelDao().upsert(Panel(name = name, sortOrder = panels.size))
+                state.setSelectedPanel(panels.size)
+                showPanelManager = false
+                toast("面板「" + name + "」已创建")
             }
-        }
-        PanelManagerDialog(
-            panels = panels,
-            counts = counts,
-            onDismiss = { showPanelManager = false },
-            onOpen = { opened ->
-                val idx = panels.indexOfFirst { it.id == opened.id }
-                if (idx >= 0) state.setSelectedPanel(idx)
-                showPanelManager = false
-            },
-            onEdit = { target ->
-                // 从管理列表直接进该面板的编辑器
-                val idx = panels.indexOfFirst { it.id == target.id }
-                if (idx >= 0) state.setSelectedPanel(idx)
-                showPanelManager = false
-                showPanelEditor = true
-            },
-            onCreate = { name ->
-                scope.launch {
-                    db.panelDao().upsert(Panel(name = name, sortOrder = panels.size))
-                    state.setSelectedPanel(panels.size)
-                    showPanelManager = false
-                    toast("面板「" + name + "」已创建")
-                }
-            },
-            onRename = { target, name ->
-                scope.launch {
-                    db.panelDao().upsert(target.copy(name = name))
-                    toast("已改名为「" + name + "」")
-                }
-            },
-            onDelete = { target ->
-                scope.launch {
-                    // 必须级联：只删 panels 行会残留 timer_groups / group_members /
-                    // panel_timers，让属于这些组的计时器从网格里凭空消失（见函数注释）
-                    deletePanelCascade(target.id)
-                    state.setSelectedPanel(0)
-                    toast("面板「" + target.name + "」已删除")
-                }
-            },
-        )
-    }
+        },
+        onRename = { target, name ->
+            scope.launch {
+                db.panelDao().upsert(target.copy(name = name))
+                toast("已改名为「" + name + "」")
+            }
+        },
+        onDelete = { target ->
+            scope.launch {
+                // 必须级联：只删 panels 行会残留 timer_groups / group_members /
+                // panel_timers，让属于这些组的计时器从网格里凭空消失（见函数注释）
+                deletePanelCascade(target.id)
+                state.setSelectedPanel(0)
+                toast("面板「" + target.name + "」已删除")
+            }
+        },
+    )
 
     NewPanelNameDialog(
         visible = showNewPanel,
@@ -1119,57 +1098,42 @@ fun PanelsScreen(
         },
     )
 
-    if (showCompileDialog) {
-        // Compiler：碎片念头 → **一个序列**（不是一堆散装计时器）。
-        //
-        // 流程按用户要求做成三步：
-        //   1) 拆：模型只给 title + difficulty + context（不估时）
-        //   2) 排：用户在 CompileReviewDialog 里调顺序、改难度/背景
-        //   3) 估：对**最终顺序**一次性估时，然后建序列并直接打开编辑器
-        //
-        // 为什么一定要先排再估：顺序变化会让时长完全不同
-        // （先查资料再写和先写再补资料，摩擦差很多）。
-        AiCompileDialog(
-            onDismiss = { showCompileDialog = false },
-            // 草稿按面板分开存：没点「整理」就退出，下次打开原样恢复
-            panelId = currentPanel?.id,
-            onApply = { groups ->
-                showCompileDialog = false
-                val pid = currentPanel?.id ?: run {
-                    toast("先选一个面板")
-                    return@AiCompileDialog
-                }
-                compileGroups = groups
-                compilePanelId = pid
-            },
-        )
-    }
+    AiCompileOverlay(
+        visible = showCompileDialog,
+        panelId = currentPanel?.id,
+        onDismiss = { showCompileDialog = false },
+        onApply = { groups ->
+            showCompileDialog = false
+            val pid = currentPanel?.id ?: run {
+                toast("先选一个面板")
+                return@AiCompileOverlay
+            }
+            compileGroups = groups
+            compilePanelId = pid
+        },
+    )
 
     // Compiler 第 2、3 步：排序 + 估时 + 建序列
     val pendingCompile = compileGroups
-    if (pendingCompile != null) {
-        CompileReviewDialog(
-            groups = pendingCompile,
-            onDismiss = { compileGroups = null },
-            onConfirm = { orderedSteps ->
-                compileGroups = null
-                scope.launch {
-                    // 落库细节在 `PanelsActions.createSequenceFromCompileSteps` 里。
-                    // 注意那条路径仍用 `upsertStep` 循环，与「拆解」的批量插入不一致 ——
-                    // 本次只做搬移，插入策略的疑问记在函数 KDoc 里。
-                    val seqId = createSequenceFromCompileSteps(
-                        db = db,
-                        fallbackPanelId = compilePanelId ?: currentPanel?.id,
-                        steps = orderedSteps,
-                        existingSequences = panelSequences,
-                        toast = { msg -> toast(msg) },
-                    )
-                    // 直接打开序列编辑器 —— 用户仍可能想再调
-                    editingSequenceId = seqId
-                }
-            },
-        )
-    }
+    CompileReviewOverlay(
+        groups = pendingCompile,
+        onDismiss = { compileGroups = null },
+        onConfirm = { orderedSteps ->
+            compileGroups = null
+            scope.launch {
+                // 落库细节在 `PanelsActions.createSequenceFromCompileSteps` 里。
+                val seqId = createSequenceFromCompileSteps(
+                    db = db,
+                    fallbackPanelId = compilePanelId ?: currentPanel?.id,
+                    steps = orderedSteps,
+                    existingSequences = panelSequences,
+                    toast = { msg -> toast(msg) },
+                )
+                // 直接打开序列编辑器 —— 用户仍可能想再调
+                editingSequenceId = seqId
+            }
+        },
+    )
 
     // ---- 列表视图的「✨ 拆解」：把已有计时器拆成一个序列 ----
     //
