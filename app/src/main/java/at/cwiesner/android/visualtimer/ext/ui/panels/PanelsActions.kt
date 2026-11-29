@@ -5,6 +5,8 @@ import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.domain.DeadlineCalculator
 import at.cwiesner.android.visualtimer.ext.data.PanelTimerRef
 import at.cwiesner.android.visualtimer.ext.domain.PanelRunner
+import at.cwiesner.android.visualtimer.ext.domain.TimerRuntime
+import at.cwiesner.android.visualtimer.ext.domain.SessionArchiver
 import at.cwiesner.android.visualtimer.ext.data.TimerKind
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.data.Step
@@ -360,3 +362,81 @@ internal suspend fun createSequenceFromCompileSteps(
     toast("已生成序列，共 ${steps.size} 步，可在这里调整顺序")
     return seqId
 }
+
+/**
+ * 全屏页中央按钮：**继续**还是**开始**？
+ *
+ * ## 判据只看 `running`，不能掺 `expired`
+ *
+ * `expired`（到过点，历史事实）在暂停后**仍为 true**，而
+ * `isOverdue`（`expired && running`）此时为 false。
+ *
+ * 这里的语义只是「有没有可以继续的进度」：
+ * - 暂停中的（**包括已超时后又暂停的**）→ `resume`，保留进度
+ * - 从未开始过的 → `start`（会重建运行时，等于开新的一轮）
+ *
+ * 如果用 `expired` 判断，会出现「已超时 → 暂停 → 点中央按钮」落到
+ * `clear() + start()` = **重置**，和网格上同一操作给出相反结果。
+ *
+ * ## 走 `start` 之前必须先归档
+ *
+ * `start` 会重建整个运行时，上一轮没归档的进度会直接丢掉。
+ * `finishIfNeeded` 是幂等的，重复调用安全。
+ */
+internal suspend fun startOrResumeTimer(
+    runner: PanelRunner,
+    archiver: SessionArchiver,
+    timer: TimerItem,
+    toast: (String) -> Unit,
+) {
+    val cur = runner.snapshot().firstOrNull { it.timerId == timer.id }
+    if (shouldResumeInsteadOfStart(cur)) {
+        runner.resume(timer.id)
+        toast("继续计时")
+    } else {
+        archiver.finishIfNeeded(runner.get(timer.id))
+        archiver.forget(timer.id)
+        runner.clear(timer.id)
+        runner.start(timer)
+        toast("开始计时")
+    }
+}
+
+/**
+ * 全屏页改时长（拖圆盘 / 精确输入）后提交。
+ *
+ * ## 必须同步运行时
+ *
+ * 原来这里只写库：列表读 `timer.durationMillis`（库）→ 显示新时长，
+ * 而网格/继续计时读 `runtime.remainingMillis`（内存旧值）→ 还是旧时长。
+ * 用户看到的是「全屏改成 26 分钟，继续后仍是 15 分钟，但列表里是 26 分钟」。
+ *
+ * `replaceTotal` 换上新时长、回落到「未开始」态、清掉 `firedLeads` ——
+ * 旧时长下判过的「到点」和已响的提醒都作废，正是改时长该有的语义。
+ */
+internal suspend fun commitNewDuration(
+    db: AppDatabase,
+    runner: PanelRunner,
+    timer: TimerItem,
+    durationMillis: Long,
+) {
+    db.timerDao().upsert(timer.copy(durationMillis = durationMillis))
+    runner.replaceTotal(timer.id, durationMillis)
+    // 改完不该马上被连响一串提前提醒：按新剩余量重设基线
+    runner.markLeadsBaseline(timer.id, durationMillis)
+}
+
+/**
+ * 中央按钮应该走「继续」而不是「开始」吗？
+ *
+ * 判据只有一条：**运行时存在且当前没在跑**（= 暂停中）。
+ *
+ * 刻意**不看 `expired`**：`expired` 是「曾经到过点」的历史事实，暂停后仍为 true。
+ * 若用它判断，「已超时 → 暂停 → 点中央按钮」会落到 `start()`（= 重置），
+ * 和网格上同一操作给出相反结果 —— 这是历史上真实发生过的 bug。
+ *
+ * 抽成纯函数是为了能单测：`startOrResumeTimer` 需要 `PanelRunner` +
+ * `SessionArchiver` 两个有状态的协作对象，而判据本身只依赖一个运行时快照。
+ */
+internal fun shouldResumeInsteadOfStart(current: TimerRuntime?): Boolean =
+    current != null && !current.running

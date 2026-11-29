@@ -665,42 +665,25 @@ fun PanelsScreen(
                     },
                     onDurationCommit = { d ->
                         scope.launch {
-                            val updated = focused.copy(durationMillis = d)
-                            db.timerDao().upsert(updated)
-                            // 必须同步运行时！
-                            //
-                            // 原来这里只写库：列表视图读 `timer.durationMillis`（库）→ 显示新时长，
-                            // 而网格/继续计时读 `runtime.remainingMillis`（内存旧值）→ 还是旧时长。
-                            // 用户看到的就是「全屏改成 26 分钟，继续后仍是 15 分钟，但列表里是 26 分钟」。
-                            //
-                            // replaceTotal 会换上新时长、回落到「未开始」态、清掉 firedLeads，
-                            // 正是改时长该有的语义（旧时长下判过的「到点」和已响的提醒都作废）。
-                            runner.replaceTotal(focused.id, d)
-                            // 改完不该马上被连响一串提前提醒：按新剩余量重设基线
-                            runner.markLeadsBaseline(focused.id, d)
+                            // 写库 + 同步运行时的理由见 `PanelsActions.commitNewDuration` 的 KDoc
+                            commitNewDuration(
+                                db = db,
+                                runner = runner,
+                                timer = focused,
+                                durationMillis = d,
+                            )
                         }
                     },
                     onStart = {
                         scope.launch {
-                            val cur = runner.snapshot().firstOrNull { it.timerId == focused.id }
-                            // 「是否暂停过」用 `!cur.running` 判，**不要**掺 `expired`。
-                            // `expired`（到过点，历史事实）在暂停后仍为 true，而 `isOverdue`
-                            // （= expired && running）此时为 false —— 若要判「现在是否超时」
-                            // 只能用 isOverdue。这里的语义只是「有没有可以继续的进度」：
-                            // 暂停中的计时器（含已超时后又暂停的）一律 resume，
-                            // 只有从未开始时才 start。否则「已超时 → 暂停 → 点中央按钮」
-                            // 会落到 clear()+start() = 重置，和网格上的同一操作结论相反。
-                            if (cur != null && !cur.running) {
-                                runner.resume(focused.id)
-                                toast("继续计时")
-                            } else {
-                                // 上一轮还没归档就先补一条（start 会重建运行时，进度直接丢）
-                                app.sessionArchiver.finishIfNeeded(runner.get(focused.id))
-                                app.sessionArchiver.forget(focused.id)
-                                runner.clear(focused.id)
-                                runner.start(focused)
-                                toast("开始计时")
-                            }
+                            // 「继续」与「开始」的判据、以及为什么不能掺 `expired`，
+                            // 都写在 `PanelsActions.startOrResumeTimer` 的 KDoc 里。
+                            startOrResumeTimer(
+                                runner = runner,
+                                archiver = app.sessionArchiver,
+                                timer = focused,
+                                toast = { msg -> toast(msg) },
+                            )
                         }
                     },
                     onPause = {
