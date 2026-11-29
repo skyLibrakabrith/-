@@ -1,5 +1,8 @@
 package at.cwiesner.android.visualtimer.ext.ui.sequences
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.collectAsState
@@ -75,6 +78,7 @@ data class StepDraft(
  *
  * 步骤用 [DurationSlider] 选时长，列表内可增删、可上下移动。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SequenceEditorScreen(
     sequence: StepSequence,
@@ -103,6 +107,10 @@ fun SequenceEditorScreen(
         )
     }
     var showAddStep by remember { mutableStateOf(false) }
+    // 正在编辑的条目下标（null = 没有）。入口是**长按条目**：
+    // 行内右侧已经有 ⏱ / ✨ / ↑ / ↓ / 🗑 五个图标，再塞一个 ✏️ 会挤；
+    // 而点击条目本身要留给将来的"跳到这一步"之类的动作。
+    var editingIndex by remember(sequence.id) { mutableStateOf<Int?>(null) }
     // 要「再拆解」的那一条在 draft 里的下标；null = 没有正在拆的条目。
     // 这是**条目上的 ✨**（把某一条换成几条），
     // 与已删除的「整体拆解」按钮不同：那个是往末尾追加。
@@ -164,7 +172,10 @@ fun SequenceEditorScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text("阶段（${draft.size} 个）", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "阶段（${draft.size} 个）· 长按条目可编辑",
+                    style = MaterialTheme.typography.titleSmall,
+                )
                 // 预计总时长：增删阶段 / 拆解追加后立刻重算，用户能马上看到总时长变化。
                 // 草稿为空时显示「合计 —」，而不是「合计 0s」
                 Text(
@@ -200,7 +211,16 @@ fun SequenceEditorScreen(
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(draft) { index, item ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        // 长按条目 → 编辑（名称/时长/难度/背景）。
+                        // 行内的 IconButton 会自己消费点击，所以图标区不会被这层长按抢走。
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { editingIndex = index },
+                                ),
+                        ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -364,6 +384,8 @@ fun SequenceEditorScreen(
     if (showAddStep) {
         StepEditDialog(
             onDismiss = { showAddStep = false },
+            // 新建：难度默认 3（滑条只有 1–5，没有"未标注"这一档）
+            initial = null,
             onConfirm = { label, duration, difficulty, ctx ->
                 showAddStep = false
                 draft = draft + StepDraft(
@@ -371,6 +393,28 @@ fun SequenceEditorScreen(
                     durationMillis = duration,
                     difficulty = difficulty,
                     context = ctx.ifBlank { null },
+                )
+            },
+        )
+    }
+
+    // 长按编辑某一条：按下标定位（StepDraft 是 data class，内容相同的两条会 equals，
+    // 用对象去找会改错行 —— 这个坑在删除路径上已经踩过）
+    val editIdx = editingIndex
+    if (editIdx != null && editIdx in draft.indices) {
+        StepEditDialog(
+            initial = draft[editIdx],
+            onDismiss = { editingIndex = null },
+            onConfirm = { label, duration, difficulty, ctx ->
+                editingIndex = null
+                draft = draft.replaceStepDraft(
+                    editIdx,
+                    StepDraft(
+                        label = label,
+                        durationMillis = duration,
+                        difficulty = difficulty,
+                        context = ctx.ifBlank { null },
+                    ),
                 )
             },
         )
@@ -412,21 +456,40 @@ fun SequenceEditorScreen(
     }
 }
 
-/** 单个阶段的编辑对话框。 */
+/**
+ * 手动新建阶段的默认难度。
+ *
+ * 用户明确要求「只有滑条 1-5，默认选 3」：不再有"未标注"这一档。
+ * （AI 拆解仍可能给出 null —— 那是模型没标，列表里就不显示难度。）
+ */
+private const val DEFAULT_STEP_DIFFICULTY = 3
+
+/** 单个阶段的编辑对话框（新建 / 长按编辑共用）。 */
 @Composable
 fun StepEditDialog(
     onDismiss: () -> Unit,
-    onConfirm: (label: String, durationMillis: Long, difficulty: Int?, context: String) -> Unit,
+    onConfirm: (label: String, durationMillis: Long, difficulty: Int, context: String) -> Unit,
+    /**
+     * 要编辑的条目；null = 新建。
+     *
+     * 同一个对话框既用于"添加"也用于"长按编辑"，两边的字段必须一致 ——
+     * 分别写两个对话框迟早出现"添加能填难度、编辑不能"这种不对称。
+     */
+    initial: StepDraft? = null,
 ) {
-    var label by remember { mutableStateOf("") }
-    var duration by remember { mutableLongStateOf(60_000L) }
-    // 难度/背景：与 AI 拆解产出的字段一致，估时和后续编辑都用得上
-    var difficulty by remember { mutableStateOf<Int?>(null) }
-    var ctx by remember { mutableStateOf("") }
+    val isEdit = initial != null
+    var label by remember { mutableStateOf(initial?.label.orEmpty()) }
+    var duration by remember { mutableLongStateOf(initial?.durationMillis ?: 60_000L) }
+    // 难度**只有 1–5，默认 3**（用户明确要求）：不再有"未标注"这一档 ——
+    // 原来滑条把 null 显示成 3，看着像设了、实际存 null，界面上就不显示难度。
+    var difficulty by remember {
+        mutableIntStateOf(initial?.difficulty ?: DEFAULT_STEP_DIFFICULTY)
+    }
+    var ctx by remember { mutableStateOf(initial?.context.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("添加阶段") },
+        title = { Text(if (isEdit) "编辑阶段" else "添加阶段") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 OutlinedTextField(
@@ -445,9 +508,9 @@ fun StepEditDialog(
                 LevelSlider(
                     label = "难度",
                     help = "越高越难，估时会留更多余量",
-                    value = difficulty ?: 3,
+                    value = difficulty,
                     enabled = true,
-                    onChange = { i -> difficulty = if (i == difficulty) null else i },
+                    onChange = { i -> difficulty = i },
                 )
                 OutlinedTextField(
                     value = ctx,
@@ -459,7 +522,7 @@ fun StepEditDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(label.trim(), duration, difficulty, ctx) }) {
-                Text("添加")
+                Text(if (isEdit) "保存" else "添加")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
