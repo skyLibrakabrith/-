@@ -1,5 +1,6 @@
 package at.cwiesner.android.visualtimer.ext.ui.panels
 
+import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -32,8 +33,19 @@ internal class AiCompileFlow {
     /** 第 1 步：输入碎片念头的对话框是否打开。 */
     var dialogOpen by mutableStateOf(false)
 
-    /** 第 1 步的结果；非 null 表示第 2 步（排序 + 估时）该显示。 */
+    /** 第 1 步的结果；非 null 表示第 2 步（排序 + 估时）有内容可调。 */
     var groups by mutableStateOf<List<TodoGroup>?>(null)
+
+    /**
+     * 第 2 步用户**调过**的状态（顺序 / 难度 / 背景）。
+     *
+     * 关掉排序界面时把它留在流程里：用户可能只是先去干别的，
+     * 回来（再点「整理念头」）应直接回到**上次调整过的界面**，而不是从零再来。
+     */
+    var reviewItems by mutableStateOf<List<CompileReviewItem>?>(null)
+
+    /** 排序界面是否正在显示（与 [dialogOpen] 互斥：一次只显示一个）。 */
+    var reviewVisible by mutableStateOf(false)
 
     /** 第 1 步时所在的面板 —— 第 2 步建序列要用它，不能重新读「当前面板」。 */
     var panelId by mutableStateOf<Long?>(null)
@@ -43,12 +55,26 @@ internal class AiCompileFlow {
         dialogOpen = false
         this.groups = groups
         this.panelId = panelId
+        // 新判定结果 = 新的起点，上次的调整不再适用
+        reviewItems = null
+        reviewVisible = true
     }
 
-    /** 打开输入框（首页按钮走这条）。 */
+    /**
+     * 打开输入框（首页按钮走这条）。
+     *
+     * 如果上次整理的结果**还在并且用户调过**（[reviewItems] 非空），
+     * 直接回到排序界面继续调 —— 不再让用户重新输入一遍念头。
+     */
     fun openInput(panelId: Long?) {
         this.panelId = panelId
-        dialogOpen = true
+        if (groups != null && reviewItems != null) {
+            dialogOpen = false
+            reviewVisible = true
+        } else {
+            reviewVisible = false
+            dialogOpen = true
+        }
     }
 }
 
@@ -79,14 +105,24 @@ internal fun AiCompileFlowHost(
             flow.dialogOpen = false
             flow.groups = groups
             flow.panelId = currentPanelId
+            // 新结果 = 新起点：丢掉上一次的调整
+            flow.reviewItems = null
+            flow.reviewVisible = true
         },
     )
 
     CompileReviewOverlay(
-        groups = flow.groups,
-        onDismiss = { flow.groups = null },
+        groups = if (flow.reviewVisible) flow.groups else null,
+        initialItems = flow.reviewItems,
+        onDismiss = { items ->
+            // 只收起界面，**保留**调整结果：用户回来还能接着改
+            flow.reviewItems = items
+            flow.reviewVisible = false
+        },
         onConfirm = { orderedSteps ->
             val pid = flow.panelId ?: currentPanelId
+            flow.reviewVisible = false
+            flow.reviewItems = null
             flow.groups = null
             scope.launch {
                 // 序列的 sortOrder 由 host 自己查（调用方不必再传一份序列列表）

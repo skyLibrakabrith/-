@@ -47,6 +47,7 @@ import at.cwiesner.android.visualtimer.ext.llm.AiFeatures
 import at.cwiesner.android.visualtimer.ext.llm.AiResult
 import at.cwiesner.android.visualtimer.ext.llm.EstimateItem
 import at.cwiesner.android.visualtimer.ext.llm.TodoGroup
+import at.cwiesner.android.visualtimer.ext.llm.TodoStep
 import at.cwiesner.android.visualtimer.ext.ui.sequences.StepDraft
 import kotlinx.coroutines.launch
 
@@ -65,10 +66,28 @@ import kotlinx.coroutines.launch
  * 为什么要分开估：顺序一变时长就变（先查资料再写 vs 先写再补），
  * 所以必须在用户排完之后估，不能沿用拆解时给的。
  */
+/**
+ * 「整理念头」第二步里的一条待确认条目。
+ *
+ * 抽成公开类型是为了让**调整结果能活着离开对话框** ——
+ * 用户调完顺序/难度/背景后如果直接关掉，这些调整不该白做（见 AiCompileFlow）。
+ */
+data class CompileReviewItem(
+    val group: String,
+    val title: String,
+    val step: TodoStep,
+)
+
 @Composable
 fun CompileReviewDialog(
     groups: List<TodoGroup>,
-    onDismiss: () -> Unit,
+    /**
+     * 上次的调整结果；非空时用它初始化（"关掉再打开，顺序和难度还在"）。
+     * 传 null 表示按新的分组重新开始。
+     */
+    initialItems: List<CompileReviewItem>? = null,
+    /** 关闭时把当前调整结果交回调用方（调用方负责暂存）。 */
+    onDismiss: (List<CompileReviewItem>) -> Unit,
     onConfirm: (List<StepDraft>) -> Unit,
 ) {
     val context = LocalContext.current
@@ -77,9 +96,12 @@ fun CompileReviewDialog(
     val ai = remember { AiFeatures(settings) }
 
     // 拍平顺序 = 组的顺序 × 组内顺序。组名记下来留着显示，但序列本身是线性的一串。
-    var items by remember {
+    // 有上次的调整结果就用它（保持顺序/难度/背景），否则把分组拍平成一条有序列表
+    var items by remember(groups) {
         mutableStateOf(
-            groups.flatMap { g -> g.items.map { Triple(g.name, it.title, it) } },
+            initialItems ?: groups.flatMap { g ->
+                g.items.map { CompileReviewItem(group = g.name, title = it.title, step = it) }
+            },
         )
     }
     var loading by remember { mutableStateOf(false) }
@@ -107,7 +129,7 @@ fun CompileReviewDialog(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!loading) onDismiss() },
+        onDismissRequest = { if (!loading) onDismiss(items) },
         title = { Text("调整顺序") },
         text = {
             Column(
@@ -123,7 +145,9 @@ fun CompileReviewDialog(
                 )
 
                 items.forEachIndexed { index, entry ->
-                    val (groupName, title, step) = entry
+                    val groupName = entry.group
+                    val title = entry.title
+                    val step = entry.step
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -189,7 +213,7 @@ fun CompileReviewDialog(
                                             // 再点同一档等于取消标注
                                             val newDiff = if (step.difficulty == i) null else i
                                             items = items.toMutableList().also {
-                                                it[index] = Triple(groupName, title, step.copy(difficulty = newDiff))
+                                                it[index] = entry.copy(step = step.copy(difficulty = newDiff))
                                             }
                                         },
                                 )
@@ -204,9 +228,8 @@ fun CompileReviewDialog(
                                 value = ctxText,
                                 onValueChange = { v ->
                                     items = items.toMutableList().also {
-                                        it[index] = Triple(
-                                            groupName, title,
-                                            step.copy(context = v.ifBlank { null }),
+                                        it[index] = entry.copy(
+                                            step = step.copy(context = v.ifBlank { null }),
                                         )
                                     }
                                 },
@@ -254,7 +277,9 @@ fun CompileReviewDialog(
                     loading = true
                     error = null
                     requestJob = scope.launch {
-                        val payload = items.map { (_, title, step) ->
+                        val payload = items.map { entry ->
+                            val title = entry.title
+                            val step = entry.step
                             EstimateItem(
                                 title = title,
                                 difficulty = step.difficulty,
@@ -292,7 +317,8 @@ fun CompileReviewDialog(
                         requestJob?.cancel()
                         loading = false
                     }
-                    onDismiss()
+                    // 把当前调整结果交回去：用户可能只是先去干别的，回来还想接着调
+                    onDismiss(items)
                 },
             ) { Text("取消") }
         },

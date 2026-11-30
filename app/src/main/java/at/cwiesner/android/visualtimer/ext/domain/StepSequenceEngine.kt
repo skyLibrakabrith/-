@@ -57,6 +57,24 @@ class StepSequenceEngine(
      */
     private val onPaused: suspend (SequencePause) -> Unit = {},
     private val onResumed: suspend (SequencePause) -> Unit = {},
+    /**
+     * 每**结算完一个阶段**就回调一次（走完确认 / 跳过 / 停止时补结算都会触发）。
+     *
+     * ## 为什么不能只在 [onSequenceEnded] 里写归档
+     *
+     * 长序列（比如 26 个阶段）会跨很多天、跨很多次App启动。原来的做法是把跑过的
+     * 阶段先攒在内存里，**只有序列结束那一刻**才一次性写归档 —— 于是：
+     * - 进程被系统杀掉 → 之前完成的阶段全都没归档
+     * - 用户做完前几个阶段后把它们从序列里删掉接着做后面的 → 那几段的记录直接消失
+     *
+     * 用户原话：「因为时间太长，我在进行这个序列时，肯定会先学前几个阶段，
+     * 做完后再把它们删掉，接着做后面的阶段。在这个过程中，归档应该是不会自动保存的。」
+     *
+     * 所以改成**结算即归档**：一步走完就落一条记录，后续无论发生什么都不会丢。
+     * [onSequenceEnded] 仍然保留（用来收尾 ongoing 占位行与兼容测试）。
+     */
+    private val onStepArchived: suspend (StepRun, sequenceId: Long, sequenceName: String) -> Unit =
+        { _, _, _ -> },
 ) {
     sealed interface Phase {
         data object Idle : Phase
@@ -283,11 +301,19 @@ class StepSequenceEngine(
         }
         // 已经结算过这一步就不再重复（finish/stop 可能前后脚都被调用）
         if (stepRuns.any { it.stepIndex == idx }) return
-        stepRuns += StepRun(
+        val run = StepRun(
             stepIndex = idx,
             step = step,
             actualMillis = elapsed.coerceAtLeast(0L),
         )
+        stepRuns += run
+        // **结算即归档**：不攒到最后（见 onStepArchived 的注释）
+        val seq = sequence
+        if (seq != null) {
+            val seqId = seq.id
+            val seqName = seq.name
+            scope.launch { runCatching { onStepArchived(run, seqId, seqName) } }
+        }
     }
 
     /** 跳过当前步，直接进入下一步（不触发警报）。 */

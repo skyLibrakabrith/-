@@ -265,6 +265,8 @@ adb shell dumpsys notification --noredact | grep visualtimer  # 通知
 | Room 数据库 | `visual-timer-ext.db` |
 | 导入导出 | SAF，JSON，无需存储权限 |
 | Gradle 缓存 | `~/.gradle`（CI 上由 `gradle/actions/setup-gradle` 管理） |
+| 序列编辑器草稿 | DataStore 键 `draft_seqedit:<sequenceId>`（JSON；保存/取消后清） |
+| AI 对话框草稿 | DataStore 键 `draft_<draftKey>`（`compile:` / `smart:` / `split:` 前缀） |
 
 ## Conventions
 

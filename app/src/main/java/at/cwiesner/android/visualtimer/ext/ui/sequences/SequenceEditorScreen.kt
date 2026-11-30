@@ -1,5 +1,7 @@
 package at.cwiesner.android.visualtimer.ext.ui.sequences
 
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -128,6 +130,43 @@ fun SequenceEditorScreen(
     val aiMode by aiSettings.aiMode.collectAsState(initial = AiMode.Off)
     var estimatingIndex by remember(sequence.id) { mutableStateOf<Int?>(null) }
     var estimateHint by remember(sequence.id) { mutableStateOf<String?>(null) }
+
+    // ---- 未保存修改的自动草稿 ----
+    //
+    // 编辑器是整屏的，切到别的标签时组合被销毁、`remember` 全丢。
+    // 26 个阶段的序列重排一次很痛，所以把当前编辑状态**持续写入 DataStore 草稿**；
+    // 下次打开这个序列时如果发现有草稿，弹窗问「恢复 / 丢弃」。
+    //
+    // 注意：草稿只在「保存」后才清 —— 用户仍要点保存才算改完，符合"草稿"语义。
+    val draftKey = remember(sequence.id) { SequenceDraftCodec.keyOf(sequence.id) }
+    var pendingDraft by remember(sequence.id) {
+        mutableStateOf<SequenceDraftSnapshot?>(null)
+    }
+    // 是否允许自动保存。读草稿/询问期间必须关掉，否则会拿初始值把草稿覆盖掉。
+    var autosaveArmed by remember(sequence.id) { mutableStateOf(false) }
+
+    LaunchedEffect(sequence.id) {
+        val saved = runCatching { aiSettings.draftOf(draftKey) }.getOrDefault("")
+        val snap = SequenceDraftCodec.decode(saved)
+        if (snap == null) {
+            autosaveArmed = true          // 没有草稿：直接进入正常编辑
+        } else {
+            pendingDraft = snap           // 有草稿：先问用户
+        }
+    }
+
+    // 有变化就存（600ms 防抖：连续打字/拖滑杆不会每次都写盘）
+    LaunchedEffect(autosaveArmed, name, timeout, timeoutEnabled, draft) {
+        if (!autosaveArmed) return@LaunchedEffect
+        delay(600)
+        val snap = SequenceDraftCodec.snapshotOf(
+            name = name,
+            timeoutMillis = timeout,
+            timeoutEnabled = timeoutEnabled,
+            steps = draft,
+        )
+        runCatching { aiSettings.setDraft(draftKey, SequenceDraftCodec.encode(snap)) }
+    }
 
     Column(
         modifier = modifier
@@ -366,9 +405,20 @@ fun SequenceEditorScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("取消") }
+            TextButton(
+                onClick = {
+                    // 「取消」= 丢弃这次的修改：草稿一并清掉，下次打开看到的是库里的版本
+                    autosaveArmed = false
+                    scope.launch { runCatching { aiSettings.setDraft(draftKey, "") } }
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("取消") }
             Button(
                 onClick = {
+                    // 落库了，草稿就没用了（否则下次打开会问"要不要恢复旧版本"）
+                    autosaveArmed = false
+                    scope.launch { runCatching { aiSettings.setDraft(draftKey, "") } }
                     onSave(
                         name.trim().ifBlank { "未命名序列" },
                         if (timeoutEnabled) timeout.coerceAtLeast(5_000L) else 0L,
@@ -379,6 +429,46 @@ fun SequenceEditorScreen(
                 modifier = Modifier.weight(1f),
             ) { Text("保存") }
         }
+    }
+
+    // 发现未保存的修改：问用户恢复还是丢弃（用户选择的交互方式）
+    pendingDraft?.let { snap ->
+        AlertDialog(
+            onDismissRequest = { /* 必须明确选一个：点外面不关闭 */ },
+            title = { Text("发现未保存的修改") },
+            text = {
+                Text(
+                    "这个序列上次有改动没保存" +
+                        if (snap.steps.size != draft.size) {
+                            "（当时有 ${snap.steps.size} 个阶段）"
+                        } else {
+                            ""
+                        } + "。要恢复吗？",
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        name = snap.name
+                        timeout = snap.timeoutMillis
+                        timeoutEnabled = snap.timeoutEnabled
+                        draft = SequenceDraftCodec.stepsOf(snap)
+                        pendingDraft = null
+                        autosaveArmed = true
+                    },
+                ) { Text("恢复") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingDraft = null
+                        autosaveArmed = true
+                        scope.launch { runCatching { aiSettings.setDraft(draftKey, "") } }
+                    },
+                ) { Text("丢弃") }
+            },
+        )
     }
 
     if (showAddStep) {
@@ -434,6 +524,8 @@ fun SequenceEditorScreen(
         AiSplitDialog(
             onDismiss = { splitTargetIndex = null },
             initialInput = target.label,
+            // 按"序列 + 条目下标"隔离：拆解 A 条时打了一半取消，拆 B 条不该看到 A 的字
+            draftKey = "split:s" + sequence.id + ":i" + splitIdx,
             onApply = { subSteps ->
                 splitTargetIndex = null
                 if (subSteps.isEmpty()) return@AiSplitDialog

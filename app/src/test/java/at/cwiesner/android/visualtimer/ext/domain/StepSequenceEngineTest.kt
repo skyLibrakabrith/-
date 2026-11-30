@@ -418,6 +418,48 @@ class StepSequenceEngineTest {
         assertEquals(StepSequenceEngine.Phase.Idle, engine.phase.value)
     }
 
+    /**
+     * 长序列的关键行为：**每结算一个阶段就写一条归档**，不必等整个序列结束。
+     *
+     * 用户报的问题：「26 个阶段的序列，做完前几个阶段后把它们删掉接着做后面的，
+     * 归档不会自动保存」。原来只在序列结束时一次性写，中途删阶段/被杀进程就全丢。
+     *
+     * 注意 `actualMillis`：结算用的是 `System.nanoTime()`，在 `runTest` 的虚拟时钟下
+     * 基本不推进（同样的原因，`emitPauseEvent` 才改用相位里的 elapsed）。
+     * 所以这里只断言"回调发生了、载荷的下标与序列名对得上"，
+     * 时长的正确性由真机验证（归档里能看到每步实际用时）。
+     */
+    @Test
+    fun `每结算一个阶段就回调 onStepArchived 而不必等序列结束`() = runTest {
+        val archived = mutableListOf<Triple<Int, Long, String>>()
+        var seqIdSeen = -1L
+        val engine = StepSequenceEngine(
+            scope = backgroundScope,
+            onStepFinished = {},
+            onStepArchived = { run, seqId, seqName ->
+                archived += Triple(run.stepIndex, run.actualMillis, seqName)
+                seqIdSeen = seqId
+            },
+        )
+        engine.start(seq(name = "长序列"), steps(1_000L, 2_000L))
+        // 第一步走完（进入 AwaitingConfirm）—— 但还没推进，所以不该已经归档
+        advanceTimeBy(1_100L); runCurrent()
+        assertEquals("没推进前不归档", 0, archived.size)
+
+        // 推进到第二步：runStep 里会先结算上一步，于是这一步立刻归档
+        engine.confirm(); runCurrent()
+        assertEquals("推进后第一步已归档", 1, archived.size)
+        assertEquals(0, archived[0].first)
+        assertEquals("长序列", archived[0].third)
+        assertEquals("序列 id 一起带出来（归档侧按它收尾占位行）", 1L, seqIdSeen)
+
+        // 停掉：当前这一步也结算归档
+        advanceTimeBy(300L); runCurrent()
+        engine.stop(); runCurrent()
+        assertEquals("停止时把当前步也归档", 2, archived.size)
+        assertEquals(1, archived[1].first)
+    }
+
     @Test
     fun `pause 不触发 onSequenceEnded 而 stop 会`() = runTest {
         val endedA = mutableListOf<List<StepRun>>()

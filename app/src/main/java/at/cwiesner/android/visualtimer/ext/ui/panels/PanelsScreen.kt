@@ -146,7 +146,15 @@ fun PanelsScreen(
     var showPanelEditor by showPanelEditorState
     val editingGroupIdState = remember { mutableStateOf<Long?>(null) }
     var editingGroupId by editingGroupIdState
-    val editingSequenceIdState = remember { mutableStateOf<Long?>(null) }
+    /**
+     * 正在编辑哪个序列。
+     *
+     * 用 `rememberSaveable` 而不是 `remember`：切到别的标签时 PanelsScreen 会被保存/重建
+     * （`SaveableStateHolder`），普通 remember 会丢 —— 表现为「正在编辑序列，切走再回来
+     * 编辑界面就没了」。配套的**草稿**在 SequenceEditorScreen 里（DataStore），
+     * 两者一起才能做到「回来接着改，一个字不丢」。
+     */
+    val editingSequenceIdState = rememberSaveable { mutableStateOf<Long?>(null) }
     var editingSequenceId by editingSequenceIdState
     val focusSequenceIdState = remember { mutableStateOf<Long?>(null) }
     var focusSequenceId by focusSequenceIdState

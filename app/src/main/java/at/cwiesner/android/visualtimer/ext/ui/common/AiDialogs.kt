@@ -409,6 +409,13 @@ fun AiSplitDialog(
     onApply: (List<TodoStep>) -> Unit,
     /** 预填内容：从已有计时器拆解时，把它当前名称带进来省一次输入。 */
     initialInput: String = "",
+    /**
+     * 草稿键：没点「拆解」就关掉时把输入存下来，下次打开恢复。
+     *
+     * 与「整理念头」「加计时器」保持一致 —— 三处都是"一句话换来一个结果"，
+     * 只有这里原来不存草稿，取消一次就得重打一遍。
+     */
+    draftKey: String? = null,
 ) {
     AiPromptDialog(
         title = "✨ 拆解成阶段",
@@ -416,6 +423,7 @@ fun AiSplitDialog(
         actionLabel = "拆解",
         showTuning = true,
         initialInput = initialInput,
+        draftKey = draftKey,
         run = { ai, text, t ->
             ai.split(text, t.granularity, t.difficulty, t.context)
         },

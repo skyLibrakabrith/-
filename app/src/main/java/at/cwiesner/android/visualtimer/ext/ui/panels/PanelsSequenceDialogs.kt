@@ -25,6 +25,7 @@ import at.cwiesner.android.visualtimer.ext.data.StepSequence
 import at.cwiesner.android.visualtimer.ext.data.Step
 import at.cwiesner.android.visualtimer.ext.data.TimerItem
 import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewDialog
+import at.cwiesner.android.visualtimer.ext.ui.common.CompileReviewItem
 import at.cwiesner.android.visualtimer.ext.ui.common.AiCompileDialog
 
 /**
@@ -73,12 +74,15 @@ internal fun AiCompileOverlay(
 @Composable
 internal fun CompileReviewOverlay(
     groups: List<TodoGroup>?,
-    onDismiss: () -> Unit,
+    /** 上次的调整结果（顺序/难度/背景），有则恢复 */
+    initialItems: List<CompileReviewItem>? = null,
+    onDismiss: (List<CompileReviewItem>) -> Unit,
     onConfirm: (List<StepDraft>) -> Unit,
 ) {
     if (groups == null) return
     CompileReviewDialog(
         groups = groups,
+        initialItems = initialItems,
         onDismiss = onDismiss,
         onConfirm = onConfirm,
     )
@@ -144,6 +148,8 @@ internal fun AiSplitOverlay(
         onDismiss = onDismiss,
         // 预填原计时器的名字，用户不用重打一遍
         initialInput = timer.label ?: "",
+        // 按计时器隔离草稿：不同计时器拆解不会互相覆盖
+        draftKey = "split:t" + timer.id,
         onApply = { steps -> onApply(timer, steps) },
     )
 }

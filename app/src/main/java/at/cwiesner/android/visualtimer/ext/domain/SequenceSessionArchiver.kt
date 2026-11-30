@@ -68,7 +68,7 @@ class SequenceSessionArchiver(
             }
             return false
         }
-        val label = "${p.sequenceName} · ${p.step.label ?: "第${p.stepIndex + 1}阶段"}"
+        val label = sequenceStepLabel(p.sequenceName, p.step.label, p.stepIndex)
         val startedAt = (t - p.stepElapsedMillis).coerceAtLeast(0L)
         val sessionId = dao.sessions().insert(
             TimerSession(
