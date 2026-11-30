@@ -201,6 +201,7 @@ class ExtApplication : Application() {
     internal var seqOverlayInfo: SequenceOverlayInfo? = null
         private set
 
+
     /** 用户处理了提醒：停掉可能还在播的声音。 */
     fun stopAlertSound() {
         logCatching("stopAlertSound") { headphoneSound.stop() }
@@ -514,6 +515,8 @@ class ExtApplication : Application() {
                 stepCaption = "第 ${phase.stepIndex + 1} 阶段 · " +
                     (step.label ?: DeadlineCalculator.formatRemaining(step.durationMillis)),
                 countdownText = DeadlineCalculator.formatRemaining(phase.remainingMillis),
+                remainingMillis = phase.remainingMillis,
+                totalMillis = phase.totalMillis,
                 awaitingConfirm = false,
                 elapsedMillis = 0L,
                 overtimeMillis = 0L,
@@ -533,6 +536,9 @@ class ExtApplication : Application() {
                 stepCaption = (step.label ?: "第 ${phase.finishedStepIndex + 1} 阶段") +
                     if (next != null) " · 下一步：$next" else " · 最后一步",
                 countdownText = "",
+                // 确认态：圆盘画满整圈；仍带上总时长（服务层据此判断强调色强度）
+                remainingMillis = 0L,
+                totalMillis = step.durationMillis,
                 awaitingConfirm = true,
                 elapsedMillis = phase.elapsedMillis,
                 overtimeMillis = phase.overtimeMillis,
@@ -1205,8 +1211,17 @@ internal data class SequenceOverlayInfo(
     val sequenceName: String,
     /** 当前阶段说明（第二行）：`第 2 阶段 · 收集文献`，或确认态的 `收集文献 · 下一步：写作`。 */
     val stepCaption: String,
-    /** 倒计时文本（第三行，仅 Running 用）：`4m05s`。 */
+    /** 倒计时文本（仅 Running 用）：`4m05s`。 */
     val countdownText: String,
+    /**
+     * 本阶段剩余时间（圆盘扇形比例用）。
+     *
+     * 悬浮窗改成圆盘后需要"剩余 / 总时长"才能画扇形；原来这里只有一句
+     * 格式化好的文本，画不出弧度。
+     */
+    val remainingMillis: Long = 0L,
+    /** 本阶段计划时长（圆盘扇形比例用）。 */
+    val totalMillis: Long = 0L,
     /** 是否处于「等用户确认」态。 */
     val awaitingConfirm: Boolean,
     /** 阶段结束后已过去多久（正计时）。 */

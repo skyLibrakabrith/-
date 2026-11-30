@@ -22,8 +22,10 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import at.cwiesner.android.visualtimer.ext.ExtApplication
+import at.cwiesner.android.visualtimer.ext.ui.ExtColors
 
 /**
  * 序列悬浮窗服务：在别的应用上层显示正在跑的序列。
@@ -39,11 +41,13 @@ import at.cwiesner.android.visualtimer.ext.ExtApplication
  *   这里只是每 300ms 用 Handler 轮询读缓存，再刷新几行 TextView；
  * - 结构不变时只改文字，不重建视图树。
  *
- * 显示内容：
- * - 第一行：序列名（悬浮卡片标题）
- * - 第二行：当前阶段名 + 「第 i 阶段」
- * - 第三行：阶段剩余时间（倒计时）；等用户确认时换成
- *   「已完成，等你确认」+ 正计时与超时读数
+ * 显示内容（用户要求「把数字倒计时改成轮盘」，其余文字保留）：
+ * - 顶部：序列名
+ * - 中间：**圆盘**（[OverlayDialView]）—— 中央是剩余时间，扇形是剩余比例
+ * - 底部：当前阶段名 + 「第 i 阶段」；等用户确认时换成「已完成，等你确认」
+ *
+ * 超时 / 等确认时圆盘外沿有一段转动的弧，**一圈 15 分钟**，
+ * 弧的位置就是"超时多久"的读数（见 [SequenceOverlayDisplayMap]）。
  *
  * 点击卡片 = 回到应用（不在这里做暂停/下一步等复杂按钮，保持简单：
  * 推进序列走 AlertOverlayService 的「下一阶段」或回到应用里点）。
@@ -54,10 +58,22 @@ class SequenceOverlayService : Service() {
     private var rootView: View? = null
     private var card: LinearLayout? = null
 
-    /** 卡片上的三行文本；复用同一个对象，避免每拍都 new TextView。 */
+    /** 卡片顶部的序列名。复用同一个对象，避免每拍都 new TextView。 */
     private var titleView: TextView? = null
+
+    /** 卡片底部阶段名 + 状态提示。 */
     private var stepView: TextView? = null
-    private var timeView: TextView? = null
+
+    /**
+     * 圆盘。
+     *
+     * 与计时器悬浮窗（[TimerOverlayService]）和主界面共用 [OverlayDialView]，
+     * 所以序列在别的应用上层也是同一个视觉：实心扇形 + 中央时间 + 盘下名字。
+     *
+     * 之前这里是「三行文字卡片」（序列名 / 阶段名 / 剩余时间）。用户要求
+     * 「序列悬浮窗改成轮盘」—— 长序列时一眼看进度的比例，比读一串数字直观。
+     */
+    private var dial: OverlayDialView? = null
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -131,43 +147,50 @@ class SequenceOverlayService : Service() {
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding((10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
             background = cardBackground(COLOR_BG_RUNNING)
             isClickable = true
-            // 卡片整体可点：点一下回到应用
+            // 卡片整体可点：点一下回到应用（推进序列走应用内的按钮）
             setOnClickListener { openApp() }
         }
 
         titleView = TextView(this).apply {
             text = "序列"
-            setTextColor(Color.WHITE)
-            textSize = 13f
+            setTextColor(COLOR_TEXT_DIM)
+            textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            // 圆盘本身只有 58dp 宽，标题跟着收窄一点，别把卡片撑出去
+            maxWidth = (86 * dp).toInt()
         }
+
+        dial = OverlayDialView(this).apply {
+            progress = 1f
+            label = ""
+            // 名字用下面的 stepView 显示（字更大、能省略），盘下不再重复
+            caption = ""
+        }
+
         stepView = TextView(this).apply {
             text = ""
             setTextColor(COLOR_TEXT_DIM)
-            textSize = 12f
+            textSize = 11f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            maxWidth = (120 * dp).toInt()
             setPadding(0, (2 * dp).toInt(), 0, 0)
-        }
-        timeView = TextView(this).apply {
-            text = ""
-            setTextColor(Color.WHITE)
-            textSize = 24f
-            typeface = Typeface.MONOSPACE
-            setPadding(0, (2 * dp).toInt(), 0, 0)
+            gravity = Gravity.CENTER
         }
 
         box.addView(titleView)
+        box.addView(dial)
         box.addView(stepView)
-        box.addView(timeView)
 
         val params = WindowManager.LayoutParams(
-            (190 * dp).toInt(),
+            // 自适应宽度：卡片内容变成圆盘后是窄高的，固定 190dp 会左右留白
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -251,7 +274,7 @@ class SequenceOverlayService : Service() {
         card = null
         titleView = null
         stepView = null
-        timeView = null
+        dial = null
     }
 
     private fun cardBackground(color: Int): GradientDrawable = GradientDrawable().apply {
@@ -281,14 +304,18 @@ class SequenceOverlayService : Service() {
     }
 
     /**
-     * 读缓存并刷新三行文本。
+     * 读缓存并刷新圆盘。
      *
      * 缓存为 null = 当前没有活动序列（Idle / Finished），理论上 ExtApplication
      * 此时会 stopService 掉我们；但 stopService 到 onDestroy 之间还有个空档，
      * 而且用户可能撤销了悬浮窗权限导致视图没了 —— 这些都按「收起」处理。
+     *
+     * 显示规则（倒计时比例、确认态画满、暂停标注、名字截断）全在
+     * [SequenceOverlayDisplayMap] 里，那是纯函数、有单测；这里只负责 set 字段。
      */
     private fun refresh() {
         val view = card ?: return
+        val d = dial ?: return
         val info = app?.seqOverlayInfo
 
         if (info == null) {
@@ -298,34 +325,43 @@ class SequenceOverlayService : Service() {
         }
         view.visibility = View.VISIBLE
 
-        titleView?.text = info.sequenceName
+        val display = SequenceOverlayDisplayMap.of(
+            sequenceName = info.sequenceName,
+            stepCaption = info.stepCaption,
+            countdownText = info.countdownText,
+            awaitingConfirm = info.awaitingConfirm,
+            paused = info.paused,
+            overdue = info.overdue,
+            remainingMillis = info.remainingMillis,
+            totalMillis = info.totalMillis,
+            elapsedMillis = info.elapsedMillis,
+            overtimeMillis = info.overtimeMillis,
+        )
 
-        if (info.awaitingConfirm) {
-            // 本阶段已经结束，在等用户确认
-            view.background = cardBackground(
-                if (info.overdue) COLOR_BG_OVERDUE else COLOR_BG_CONFIRM,
-            )
-            stepView?.text = "已完成，等你确认"
-            stepView?.setTextColor(if (info.overdue) COLOR_TEXT_ALERT else COLOR_TEXT_DIM)
-            timeView?.setTextColor(if (info.overdue) COLOR_TEXT_ALERT else Color.WHITE)
-            val sub = when {
-                info.overdue -> "已超时 " + formatSec(info.overtimeMillis) + " · 点这里去确认"
-                info.timeoutRemainingMillis > 0L ->
-                    "还可等 " + formatSec(info.timeoutRemainingMillis) + " · 点这里去确认"
-                else -> "点这里去确认"
-            }
-            timeView?.text = "+" + formatMmSs(info.elapsedMillis) + "\n" + sub
-            // 上面用两行显示，字号放小一点，否则卡片会被撑得很高
-            timeView?.textSize = 20f
+        titleView?.text = display.title
+        stepView?.text = display.stepText
+        stepView?.setTextColor(if (display.overdue) COLOR_TEXT_ALERT else COLOR_TEXT_DIM)
+
+        d.label = display.label
+        d.progress = display.progress
+        // 超时/等确认：外沿转圈（一圈 15 分钟，位置=已经过去多久）
+        d.overdue = display.spinning
+        d.spinFraction = if (display.spinning) display.spinFraction else -1f
+        d.spinColor = if (display.spinning) COLOR_SPIN else 0
+        d.arcColor = if (display.overdue) {
+            COLOR_ARC_ALERT
         } else {
-            view.background = cardBackground(COLOR_BG_RUNNING)
-            timeView?.setTextColor(Color.WHITE)
-            stepView?.setTextColor(COLOR_TEXT_DIM)
-            // 暂停时明确写出来：否则数字冻在那里，用户分不清是暂停了还是卡住了
-            stepView?.text = if (info.paused) info.stepCaption + " · 已暂停" else info.stepCaption
-            timeView?.text = info.countdownText
-            timeView?.textSize = 24f
+            // 与主界面同一套绿→黄→红色带
+            ExtColors.trafficColor(display.progress).toArgb()
         }
+
+        view.background = cardBackground(
+            when {
+                display.overdue -> COLOR_BG_OVERDUE
+                display.spinning -> COLOR_BG_CONFIRM
+                else -> COLOR_BG_RUNNING
+            },
+        )
     }
 
     // ---------------- 工具 ----------------
@@ -334,18 +370,6 @@ class SequenceOverlayService : Service() {
         val i = packageManager.getLaunchIntentForPackage(packageName) ?: return
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { startActivity(i) }.onFailure { Log.w(TAG, "打开应用失败", it) }
-    }
-
-    /** 秒级格式化，用于「还可等 / 已超时」这类短读数。 */
-    private fun formatSec(millis: Long): String {
-        val s = (millis / 1000).coerceAtLeast(0)
-        return if (s >= 60) "${s / 60}分${s % 60}秒" else "${s}秒"
-    }
-
-    /** 正计时读数 `MM:SS`（照 SequenceRunnerScreen 的写法，不跨包引用 UI 层的 private 函数）。 */
-    private fun formatMmSs(millis: Long): String {
-        val total = (millis / 1000).coerceAtLeast(0)
-        return "%02d:%02d".format(total / 60, total % 60)
     }
 
     // ---------------- 通知 ----------------
@@ -399,7 +423,10 @@ class SequenceOverlayService : Service() {
         private val COLOR_BG_OVERDUE = Color.parseColor("#E64A1414")
         private val COLOR_STROKE = Color.parseColor("#3D3D3D")
         private val COLOR_TEXT_DIM = Color.parseColor("#B0B0B0")
+        private val COLOR_ARC_ALERT = Color.parseColor("#FF5252")
         private val COLOR_TEXT_ALERT = Color.parseColor("#FF8A80")
+        /** 转圈弧的颜色：扇形画满时也能一眼看出它在转。 */
+        private val COLOR_SPIN = Color.parseColor("#FFF3E0")
 
         const val ACTION_STOP = "at.cwiesner.android.visualtimer.ext.STOP_SEQUENCE_OVERLAY"
 

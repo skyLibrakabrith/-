@@ -210,6 +210,10 @@ app/src/main/java/at/cwiesner/android/visualtimer/ext/
 | `sequence_overlay` | 序列悬浮窗（前台通知） | MIN |
 | `timer_keepalive` | 保活前台服务 | MIN |
 
+> 悬浮窗圆盘的**超时转圈弧一圈 = 15 分钟**（`OverlayDialView.spinFractionFor`），
+> 位置表示"已经超时多久"；计时器悬浮窗与序列悬浮窗共用这一个规则。
+> 转圈弧有自己的颜色 `spinColor` —— 超时时扇形是画满的，同色弧看不见。
+
 > 锁屏显示：`timer_alerts` 的通知显式设了 `VISIBILITY_PUBLIC`，锁屏上能看到剩余时间。
 > **不要**去设渠道的 `lockscreenVisibility` —— 渠道创建后应用改不动它（实测写入后仍是
 > `NO_OVERRIDE=-1000`）；而 NO_OVERRIDE 正好由每条通知自己的 visibility 决定。

@@ -406,14 +406,17 @@ class TimerOverlayService : Service() {
                         )
                         // 超时：让圆环转起来（与面板大盘同一个视觉语言）
                         dial.overdue = rt.isOverdue
-                        // 超时时中央显示"已超时多久"，与面板一致；否则显示剩余
+                        // 转圈弧单独配色：超时时扇形是画满的，同色几乎看不见
+                        dial.spinColor = if (rt.isOverdue) COLOR_SPIN else 0
+                        // 弧的位置 = 已经超时多久（一圈 15 分钟，见 OverlayDialView.spinFractionFor）
+                        dial.spinFraction =
+                            if (rt.isOverdue) OverlayDialView.spinFractionFor(rt.overdueMillis) else -1f
                         dial.label = if (rt.isOverdue) {
                             "+" + OverlayDialView.labelFor(rt.overdueMillis)
                         } else {
                             OverlayDialView.labelFor(rt.remainingMillis)
                         }
                         dial.caption = rt.label ?: "未命名"
-                        idx++
                     }
                 }
                 return@post
@@ -443,6 +446,9 @@ class TimerOverlayService : Service() {
                         )
                         // 与增量更新分支保持一致（两处必须同步，否则重建后表现不同）
                         overdue = rt.isOverdue
+                        spinColor = if (rt.isOverdue) COLOR_SPIN else 0
+                        spinFraction =
+                            if (rt.isOverdue) OverlayDialView.spinFractionFor(rt.overdueMillis) else -1f
                         label = if (rt.isOverdue) {
                             "+" + OverlayDialView.labelFor(rt.overdueMillis)
                         } else {
@@ -483,6 +489,9 @@ class TimerOverlayService : Service() {
 
     companion object {
         private const val TAG = "TimerOverlay"
+
+        /** 转圈弧的亮色：超时时扇形是满的，同色弧几乎看不见。 */
+        private val COLOR_SPIN = 0xFFFFF3E0.toInt()
         private const val CHANNEL_ID = "timer_overlay"
         private const val NOTIFICATION_ID = 2002
         const val ACTION_STOP = "at.cwiesner.android.visualtimer.ext.STOP_OVERLAY"
